@@ -11,7 +11,7 @@ import java.io.IOException;
  * Filter to exclude JPA entities and repositories when using PostgreSQL direct implementation.
  * This prevents conflicts between JPA auto-configuration and PostgreSQL JDBC implementation.
  */
-@ConditionalOnProperty(prefix = "ricardo.auth.repositories", name = "type", havingValue = "POSTGRESQL")
+@ConditionalOnProperty(prefix = "ricardo.auth.repository", name = "type", havingValue = "POSTGRESQL")
 public class PostgreSQLExcludeFilter implements TypeFilter {
 
     @Override

@@ -39,11 +39,16 @@ public class UserSecurityService<U extends AuthUser<ID, R>, R extends Role, ID> 
      * @return the boolean
      */
     public boolean isOwner(String email, String userId) {
+        if (email == null || email.isBlank() || userId == null || userId.isBlank()) {
+            return false;
+        }
         try {
-            ID id = idConverter.fromString(userId);
+            ID id = idConverter.fromString(userId.trim());
             U user = userService.getUserById(id);
-            return user.getEmail().equals(email);
-        } catch (ResourceNotFoundException e) {
+            return user != null
+                    && user.getEmail() != null
+                    && user.getEmail().equalsIgnoreCase(email.trim());
+        } catch (ResourceNotFoundException | IllegalArgumentException e) {
             return false;
         }
     }
@@ -56,10 +61,15 @@ public class UserSecurityService<U extends AuthUser<ID, R>, R extends Role, ID> 
      * @return the boolean
      */
     public boolean isOwnerUsername(String email, String username) {
+        if (email == null || email.isBlank() || username == null || username.isBlank()) {
+            return false;
+        }
         try {
-            U user = userService.getUserByUserName(username);
-            return user.getEmail().equals(email);
-        } catch (ResourceNotFoundException e) {
+            U user = userService.getUserByUserName(username.trim());
+            return user != null
+                    && user.getEmail() != null
+                    && user.getEmail().equalsIgnoreCase(email.trim());
+        } catch (ResourceNotFoundException | IllegalArgumentException e) {
             return false;
         }
     }

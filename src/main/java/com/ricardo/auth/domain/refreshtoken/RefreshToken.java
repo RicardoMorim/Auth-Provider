@@ -1,6 +1,7 @@
 package com.ricardo.auth.domain.refreshtoken;
 
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.ricardo.auth.domain.exceptions.TokenExpiredException;
 import jakarta.persistence.*;
@@ -40,6 +41,7 @@ public class RefreshToken {
     private String token;
 
     @Transient
+    @JsonIgnore
     @Setter
     private String rawToken;
 

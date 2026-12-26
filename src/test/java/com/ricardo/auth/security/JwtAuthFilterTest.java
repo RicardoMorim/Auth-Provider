@@ -144,64 +144,45 @@ class JwtAuthFilterTest {
      */
     @Test
     void doFilterInternal_shouldNotAuthenticateWithInvalidToken() throws ServletException, IOException {
-        // Arrange
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain filterChain = new MockFilterChain();
 
-        request.addHeader("Authorization", "Bearer invalid.token.here");
+        request.setCookies(new Cookie("access_token", "invalid.token.here"));
 
-        // Act
         jwtAuthFilter.doFilterInternal(request, response, filterChain);
 
-        // Assert
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(filterChain.getRequest());
     }
 
-    /**
-     * Do filter internal should not authenticate with malformed token.
-     *
-     * @throws ServletException the servlet exception
-     * @throws IOException      the io exception
-     */
     @Test
     void doFilterInternal_shouldNotAuthenticateWithMalformedToken() throws ServletException, IOException {
-        // Arrange
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain filterChain = new MockFilterChain();
 
-        request.addHeader("Authorization", "Bearer malformed");
+        request.setCookies(new Cookie("access_token", "malformed"));
 
-        // Act
         jwtAuthFilter.doFilterInternal(request, response, filterChain);
 
-        // Assert
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(filterChain.getRequest());
     }
 
-    /**
-     * Do filter internal should not authenticate with tampered token.
-     *
-     * @throws ServletException the servlet exception
-     * @throws IOException      the io exception
-     */
     @Test
     void doFilterInternal_shouldNotAuthenticateWithTamperedToken() throws ServletException, IOException {
-        // Arrange
         MockHttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain filterChain = new MockFilterChain();
 
-        // Tamper with valid token
         String tamperedToken = validToken + "tampered";
-        request.addHeader("Authorization", "Bearer " + tamperedToken);
+        request.setCookies(new Cookie("access_token", tamperedToken));
 
-        // Act
         jwtAuthFilter.doFilterInternal(request, response, filterChain);
 
-        // Assert
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(filterChain.getRequest());
     }
 
     // ========== MISSING/INVALID HEADER TESTS ==========

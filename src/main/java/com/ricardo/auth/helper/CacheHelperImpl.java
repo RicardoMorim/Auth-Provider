@@ -38,10 +38,22 @@ public class CacheHelperImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
 
     @Override
     public void evictUserCache(U user) {
-        evictCache("userById", user.getId());
-        evictCache("userByEmail", user.getEmail());
-        evictCache("userByUsername", user.getUsername());
-        evictCache("userExists", user.getEmail());
+        if (user == null) {
+            return;
+        }
+        if (user.getId() != null) {
+            evictCache("userById", user.getId());
+            evictCache("getUserRolesCache", user.getId());
+            evictCache("userRoleSetCache", user.getId());
+            evictCache("userRolesResponseCache", user.getId());
+        }
+        if (user.getEmail() != null) {
+            evictCache("userByEmail", user.getEmail());
+            evictCache("userExists", user.getEmail());
+        }
+        if (user.getUsername() != null) {
+            evictCache("userByUsername", user.getUsername());
+        }
 
         Collection<? extends GrantedAuthority> auths = user.getAuthorities();
 
@@ -49,12 +61,14 @@ public class CacheHelperImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
             for (GrantedAuthority auth : auths) {
                 if (auth != null && auth.getAuthority() != null) {
                     evictCache("usersByRole", auth.getAuthority());
-                    evictCache("userHasRoleCache", user.getId().toString() + "::" + auth.getAuthority());
-                    evictCache("getUserRolesCache", user.getId());
                 }
             }
         }
 
+        // Clear role-check & aggregate caches so removed roles/deleted admins never remain stale
+        clearCache("userHasRoleCache");
+        clearCache("adminCount");
         clearCache("users");
+        clearCache("allUsersList");
     }
 }

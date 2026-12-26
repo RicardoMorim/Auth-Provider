@@ -212,7 +212,9 @@ class PasswordResetServiceImplTest {
         );
 
         when(passwordPolicyService.validatePassword(newPassword)).thenReturn(true);
-        when(tokenRepository.findByTokenAndNotUsed(PasswordResetServiceImpl.hashToken(token))).thenReturn(Optional.of(resetToken));
+        String tokenHash = PasswordResetServiceImpl.hashToken(token);
+        when(tokenRepository.findByTokenAndNotUsed(tokenHash)).thenReturn(Optional.of(resetToken));
+        when(tokenRepository.consumeTokenIfValid(eq(tokenHash), any(Instant.class))).thenReturn(1);
         when(passwordEncoder.encode(newPassword)).thenReturn("encoded-password");
         when(userService.getUserByEmail(user.getEmail())).thenReturn(user);
 
@@ -222,7 +224,7 @@ class PasswordResetServiceImplTest {
         // Then
         verify(passwordEncoder).encode(newPassword);
         verify(userService).updatePassword(eq(userId), any(String.class));
-        verify(tokenRepository).saveToken(argThat(PasswordResetToken::isUsed));
+        verify(tokenRepository).consumeTokenIfValid(eq(tokenHash), any(Instant.class));
         verify(tokenRepository).invalidateTokensForUser(eq(user.getEmail()), any(Instant.class));
 
         ArgumentCaptor<PasswordResetCompletedEvent> eventCaptor =
@@ -330,13 +332,15 @@ class PasswordResetServiceImplTest {
                 PasswordResetServiceImpl.hashToken(token), "missing@example.com", Instant.now().plusSeconds(3600)
             );
 
+            String tokenHash = PasswordResetServiceImpl.hashToken(token);
             when(passwordPolicyService.validatePassword(newPassword)).thenReturn(true);
-            when(tokenRepository.findByTokenAndNotUsed(PasswordResetServiceImpl.hashToken(token))).thenReturn(Optional.of(resetToken));
+            when(tokenRepository.findByTokenAndNotUsed(tokenHash)).thenReturn(Optional.of(resetToken));
+            when(tokenRepository.consumeTokenIfValid(eq(tokenHash), any(Instant.class))).thenReturn(1);
             when(userService.getUserByEmail("missing@example.com")).thenReturn(null);
 
             assertThatThrownBy(() -> passwordResetService.completePasswordReset(token, newPassword))
                 .isInstanceOf(SecurityException.class)
-                .hasMessageContaining("Invalid token");
+                .hasMessageContaining("Invalid");
             }
 
             /**

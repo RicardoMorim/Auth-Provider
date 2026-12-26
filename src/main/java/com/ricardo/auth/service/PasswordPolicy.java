@@ -3,6 +3,7 @@ package com.ricardo.auth.service;
 import com.ricardo.auth.autoconfig.AuthProperties;
 import com.ricardo.auth.core.PasswordPolicyService;
 
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Collections;
 import java.util.Set;
@@ -24,6 +25,8 @@ public class PasswordPolicy implements PasswordPolicyService {
     private final int maxLength;
     private final boolean preventCommonPasswords;
     private final Set<String> commonPasswords;
+
+    private static final int BCRYPT_MAX_BYTES = 72;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -70,6 +73,10 @@ public class PasswordPolicy implements PasswordPolicyService {
 
         if (password.length() > maxLength) {
             throw new IllegalArgumentException("Password must not exceed " + maxLength + " characters.");
+        }
+
+        if (password.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
+            throw new IllegalArgumentException("Password must not exceed " + BCRYPT_MAX_BYTES + " bytes in UTF-8 encoding.");
         }
 
         if (preventCommonPasswords && isCommonPassword(password, this.commonPasswords)) {

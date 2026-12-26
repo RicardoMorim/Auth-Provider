@@ -2,6 +2,7 @@ package com.ricardo.auth.repository.refreshToken;
 
 import com.ricardo.auth.autoconfig.AuthProperties;
 import com.ricardo.auth.domain.refreshtoken.RefreshToken;
+import com.ricardo.auth.helper.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -151,6 +152,16 @@ public class PostgreSQLRefreshTokenRepository implements RefreshTokenRepository 
     }
 
     @Override
+    public int revokeTokenIfActive(String tokenHash, Instant now) {
+        String sql = String.format("""
+                UPDATE %s
+                SET revoked = true, version = version + 1
+                WHERE token = ? AND revoked = false AND expiry_date > ?
+                """, tableName);
+        return jdbcTemplate.update(sql, tokenHash, Timestamp.from(now));
+    }
+
+    @Override
     public void revokeAllUserTokens(String userEmail) {
         // Use PostgreSQL's UPDATE with RETURNING for better performance
         String sql = String.format("""
@@ -161,7 +172,7 @@ public class PostgreSQLRefreshTokenRepository implements RefreshTokenRepository 
                 """, tableName);
 
         List<UUID> revokedIds = jdbcTemplate.queryForList(sql, UUID.class, userEmail);
-        logger.debug("Revoked {} tokens for user: {}", revokedIds.size(), userEmail);
+        logger.debug("Revoked {} tokens for user: {}", revokedIds.size(), LogSanitizer.sanitize(userEmail));
     }
 
     @Override
@@ -312,7 +323,7 @@ public class PostgreSQLRefreshTokenRepository implements RefreshTokenRepository 
                     .filter(m -> m.token().equals(token.getToken()))
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
-                            "Could not find returned ID for token: " + token.getToken()));
+                            "Could not find returned ID for inserted refresh token"));
 
             token.setId(mapping.id());
             token.setVersion(0L);

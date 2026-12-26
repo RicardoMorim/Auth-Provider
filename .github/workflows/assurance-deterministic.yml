@@ -1,0 +1,40 @@
+# agentic-assurance:v2
+# Convenience feedback only: a PR can edit this file. The authoritative gate is the protected
+# workflow in a separate admin-controlled repository (see the kit's docs/CI_AND_TRUST.md).
+# Runner and policy both come from the base branch, so commit `init` to the base branch first.
+name: Assurance deterministic (Spring Boot)
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  deterministic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Install reviewed syntax parsers before candidate preflight
+        # A block scalar: ": " inside a plain YAML scalar makes GitHub reject the whole workflow.
+        run: >-
+          python3 -m pip install --only-binary=:all: -r base/.assurance/requirements-parser.txt
+      - name: Preflight (Gate 00 + banned APIs) before any build script executes
+        run: python3 base/.assurance/verify.py verify --project candidate --policy-from base --preflight
+      - name: Validate the Gradle wrapper against official checksums
+        if: hashFiles('candidate/gradlew') != ''
+        uses: gradle/actions/wrapper-validation@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: Make the wrapper executable (commits from Windows drop the bit)
+        run: chmod +x candidate/gradlew candidate/mvnw 2>/dev/null || true
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Gates 01-03 without model credentials
+        working-directory: candidate
+        run: python3 ../base/.assurance/verify.py verify --project . --policy-from ../base --deterministic-only

@@ -117,7 +117,7 @@ class UserControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(duplicateRequest)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Email already exists: existing@example.com"));
+                .andExpect(jsonPath("$.message").value("Resource already exists."));
 
         // Verify only one user exists
         assertEquals(1, userRepository.count());

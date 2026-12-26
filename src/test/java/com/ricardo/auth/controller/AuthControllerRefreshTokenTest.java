@@ -6,6 +6,7 @@ import com.ricardo.auth.core.RefreshTokenService;
 import com.ricardo.auth.domain.refreshtoken.RefreshToken;
 import com.ricardo.auth.domain.user.*;
 import com.ricardo.auth.dto.LoginRequestDTO;
+import com.ricardo.auth.repository.refreshToken.RefreshTokenRepository;
 import com.ricardo.auth.repository.user.DefaultUserJpaRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,8 +21,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -52,6 +55,9 @@ class AuthControllerRefreshTokenTest {
 
     @Autowired
     private DefaultUserJpaRepository userRepository;
+
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -135,8 +141,13 @@ class AuthControllerRefreshTokenTest {
      */
     @Test
     void refreshToken_shouldReturn401_whenRefreshTokenIsExpired() throws Exception {
+        RefreshToken created = refreshTokenService.createRefreshToken(testUser);
+        String rawExpiredToken = created.getRawToken();
+        created.setExpiryDate(Instant.now().minusSeconds(60));
+        refreshTokenRepository.saveToken(created);
+
         mockMvc.perform(post("/api/auth/refresh").with(csrf())
-                        .cookie(new Cookie("refresh_token", "expired-or-nonexistent-token")))
+                        .cookie(new Cookie("refresh_token", rawExpiredToken)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Authentication failed"));
     }
@@ -398,12 +409,20 @@ class AuthControllerRefreshTokenTest {
      * @throws Exception the exception
      */
     @Test
-    void testLogout_WithCsrf_ShouldReturnOk() throws Exception {
+    void testLogout_WithCsrf_ShouldReturnOkAndRevokeTokens() throws Exception {
         mockMvc.perform(post("/api/auth/logout")
                         .with(csrf())
                         .cookie(accessTokenCookie)
                         .cookie(refreshTokenCookie))
                 .andExpect(status().isOk());
+
+        // Revoked access token must be rejected
+        mockMvc.perform(get("/api/auth/me").cookie(accessTokenCookie))
+                .andExpect(status().isUnauthorized());
+
+        // Revoked refresh token must be rejected
+        mockMvc.perform(post("/api/auth/refresh").with(csrf()).cookie(refreshTokenCookie))
+                .andExpect(status().isUnauthorized());
     }
 
 }

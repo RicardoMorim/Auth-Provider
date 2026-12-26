@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 @ConditionalOnMissingBean(RefreshTokenRepository.class)
-@ConditionalOnProperty(prefix = "ricardo.auth.repositories", name = "type", havingValue = "jpa", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ricardo.auth.repository", name = "type", havingValue = "JPA", matchIfMissing = true)
 public interface DefaultJpaRefreshTokenRepository extends JpaRefreshTokenRepository {
     // No additional methods needed - inherits everything from JpaRefreshTokenRepository
 }

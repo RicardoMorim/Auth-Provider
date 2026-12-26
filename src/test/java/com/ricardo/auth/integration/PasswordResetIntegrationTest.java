@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureWebMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -22,6 +23,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.util.UUID;
 
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -35,14 +37,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureWebMvc
+@ActiveProfiles("test")
 @TestPropertySource(properties = {
         "ricardo.auth.password-reset.enabled=true",
         "ricardo.auth.password-reset.token-expiry-hours=1",
         "ricardo.auth.password-reset.max-attempts=5",
         "ricardo.auth.rate-limiter.enabled=true",
+        "ricardo.auth.rate-limiter.type=memory",
         "ricardo.auth.rate-limiter.max-requests=10",
-        "ricardo.auth.rate-limiter.time-window-ms=60000",
-        "ricardo.auth.jwt.secret=dGVzdC1zZWNyZXQtZm9yLWp3dC10b2tlbnMtaW4tdGVzdHMtb25seQ==",
+        "ricardo.auth.rate-limiter.time-window-ms=60000"
 })
 @Transactional
 class PasswordResetIntegrationTest {
@@ -71,7 +74,9 @@ class PasswordResetIntegrationTest {
      */
     @BeforeEach
     public void setup() {
-        this.mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
+        this.mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .apply(springSecurity())
+                .build();
         rateLimiter.clearAll();
     }
 

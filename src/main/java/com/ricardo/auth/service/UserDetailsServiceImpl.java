@@ -1,12 +1,14 @@
 package com.ricardo.auth.service;
 
 import com.ricardo.auth.core.UserService;
+import com.ricardo.auth.domain.exceptions.ResourceNotFoundException;
 import com.ricardo.auth.domain.user.AppRole;
 import com.ricardo.auth.domain.user.AuthUser;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+
+import java.util.Locale;
 
 /**
  * The type User details service.
@@ -31,17 +33,27 @@ public class UserDetailsServiceImpl<U extends AuthUser<ID, R>, R extends AppRole
 
     /**
      * Load user by username user details.
+     * Translates missing users into {@link UsernameNotFoundException} so Spring Security's
+     * {@code DaoAuthenticationProvider} applies its built-in timing-attack mitigation.
      *
      * @param email the email
      * @return the user details
      * @throws UsernameNotFoundException the username not found exception
      */
     @Override
-    @Cacheable(cacheNames = "userByEmail", key = "#email", condition = "#email != null")
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
         if (email == null || email.isBlank()) {
             throw new UsernameNotFoundException("Email cannot be null or blank");
         }
-        return userService.getUserByEmail(email);
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        try {
+            U user = userService.getUserByEmail(normalizedEmail);
+            if (user == null) {
+                throw new UsernameNotFoundException("User not found");
+            }
+            return user;
+        } catch (ResourceNotFoundException e) {
+            throw new UsernameNotFoundException("User not found", e);
+        }
     }
 }

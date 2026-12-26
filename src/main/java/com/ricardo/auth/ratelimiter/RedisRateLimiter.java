@@ -2,58 +2,87 @@ package com.ricardo.auth.ratelimiter;
 
 import com.ricardo.auth.autoconfig.AuthProperties;
 import com.ricardo.auth.core.RateLimiter;
-import com.ricardo.auth.service.PasswordResetServiceImpl;
+import com.ricardo.auth.helper.LogSanitizer;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.stereotype.Component;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * The type Redis rate limiter.
+ * Redis-backed {@link RateLimiter} using an atomic Lua {@code INCR}/{@code PEXPIRE} script,
+ * per-instance key prefixes, non-blocking cursor {@code SCAN} cleanup, sanitized logging,
+ * and configurable fail-open vs fail-closed error handling.
+ * Bean creation is managed in {@link com.ricardo.auth.autoconfig.AuthAutoConfiguration}.
  */
-@Component
-@ConditionalOnClass(name = "org.springframework.data.redis.core.RedisTemplate")
-@ConditionalOnProperty(prefix = "ricardo.auth.rate-limiter", name = "type", havingValue = "redis")
 @Slf4j
 public class RedisRateLimiter implements RateLimiter {
 
-    private static final String RATE_LIMIT_KEY_PREFIX = "ricardo:auth:rate-limit:";
+    private static final String DEFAULT_RATE_LIMIT_KEY_PREFIX = "ricardo:auth:rate-limit:";
+    private static final int SCAN_BATCH_SIZE = 500;
 
+    private static final DefaultRedisScript<Long> ATOMIC_INCR_SCRIPT = createAtomicIncrScript();
 
     private final RedisTemplate<String, String> redisTemplate;
+    private final String keyPrefix;
     @Getter
     private final AtomicInteger maxRequests;
     @Getter
     private final AtomicLong windowMillis;
     private final boolean enabled;
-    private final AtomicInteger ttlSeconds; // make TTL dynamic with settings changes
+    private final boolean failClosed;
 
     /**
-     * Instantiates a new Redis rate limiter.
+     * Instantiates a new Redis rate limiter with the default key prefix.
      *
      * @param redisTemplate the redis template
      * @param properties    the properties
      */
     public RedisRateLimiter(RedisTemplate<String, String> redisTemplate,
                             AuthProperties properties) {
+        this(redisTemplate, properties, DEFAULT_RATE_LIMIT_KEY_PREFIX);
+    }
+
+    /**
+     * Instantiates a new Redis rate limiter with an explicit per-instance key prefix.
+     *
+     * @param redisTemplate the redis template
+     * @param properties    the properties
+     * @param keyPrefix     the Redis key prefix isolating this limiter's namespace
+     */
+    public RedisRateLimiter(RedisTemplate<String, String> redisTemplate,
+                            AuthProperties properties,
+                            String keyPrefix) {
         this.redisTemplate = redisTemplate;
+        this.keyPrefix = (keyPrefix != null && !keyPrefix.isBlank()) ? keyPrefix : DEFAULT_RATE_LIMIT_KEY_PREFIX;
         this.maxRequests = new AtomicInteger(properties.getRateLimiter().getMaxRequests());
         this.windowMillis = new AtomicLong(properties.getRateLimiter().getTimeWindowMs());
         this.enabled = properties.getRateLimiter().isEnabled();
-        this.ttlSeconds = new AtomicInteger(toTtlSeconds(this.windowMillis.get()));
+        this.failClosed = properties.getRateLimiter().isFailClosed();
     }
 
-    private static int toTtlSeconds(long windowMillis) {
-        // Round up so we don't expire too early
-        return (int) Math.ceil(windowMillis / 1000.0);
+    private static DefaultRedisScript<Long> createAtomicIncrScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setResultType(Long.class);
+        script.setScriptText("""
+                local current = redis.call('INCR', KEYS[1])
+                if current == 1 then
+                    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                elseif redis.call('PTTL', KEYS[1]) == -1 then
+                    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                end
+                return current
+                """);
+        return script;
     }
 
     @Override
@@ -66,17 +95,10 @@ public class RedisRateLimiter implements RateLimiter {
         }
         this.maxRequests.set(maxRequests);
         this.windowMillis.set(windowMillis);
-        this.ttlSeconds.set(toTtlSeconds(windowMillis));
     }
 
-    /**
-     * Creates a Redis key with the rate limiting prefix
-     *
-     * @param key the original key
-     * @return the prefixed key for Redis storage
-     */
     private String createRedisKey(String key) {
-        return RATE_LIMIT_KEY_PREFIX + key;
+        return keyPrefix + key;
     }
 
     @Override
@@ -91,36 +113,26 @@ public class RedisRateLimiter implements RateLimiter {
         }
 
         if (!enabled) {
-            return true; // short-circuit when disabled
+            return true;
         }
 
         try {
-            Long currentCount = redisTemplate.execute((RedisCallback<Long>) connection -> {
-                String redisKey = createRedisKey(key);
-                byte[] redisKeyBytes = redisKey.getBytes();
+            String redisKey = createRedisKey(key);
+            Long currentCount = redisTemplate.execute(
+                    ATOMIC_INCR_SCRIPT,
+                    Collections.singletonList(redisKey),
+                    String.valueOf(windowMillis.get())
+            );
 
-                // Atomic increment
-                Long count = connection.incr(redisKeyBytes);
-
-                // Set TTL only on first request to avoid resetting the window
-                if (count == 1) {
-                    connection.expire(redisKeyBytes, ttlSeconds.get());
-                }
-                return count;
-            });
-
-            boolean allowed = currentCount != null && currentCount <= maxRequests.get();
-
-            if (!log.isDebugEnabled()) {
-                return allowed;
-            }
-
-            return allowed;
+            return currentCount != null && currentCount <= maxRequests.get();
 
         } catch (Exception e) {
-            log.error("Redis rate limiter error for key '{}': {}", key, e.getMessage());
-            log.info("Redis is down at time {}, so we are allowing the request", Instant.now());
-            // Fail open - allow request when Redis is down
+            log.error("Redis rate limiter error for key '{}': {}", LogSanitizer.sanitize(key), LogSanitizer.sanitize(e.getMessage()));
+            if (failClosed) {
+                log.warn("Redis unavailable at {}; denying request (fail-closed mode)", Instant.now());
+                return false;
+            }
+            log.warn("Redis unavailable at {}; allowing request (fail-open mode)", Instant.now());
             return true;
         }
     }
@@ -129,25 +141,32 @@ public class RedisRateLimiter implements RateLimiter {
     public void clearAll() {
         try {
             redisTemplate.execute((RedisCallback<Void>) connection -> {
-                // Limpa chaves com prefixo completo (incluindo RATE_LIMIT_KEY_PREFIX)
-                clearPattern(connection, (RATE_LIMIT_KEY_PREFIX + "*").getBytes());
+                ScanOptions options = ScanOptions.scanOptions()
+                        .match(keyPrefix + "*")
+                        .count(SCAN_BATCH_SIZE)
+                        .build();
+
+                long totalDeleted = 0;
+                List<byte[]> batch = new ArrayList<>(SCAN_BATCH_SIZE);
+                try (Cursor<byte[]> cursor = connection.keyCommands().scan(options)) {
+                    while (cursor.hasNext()) {
+                        batch.add(cursor.next());
+                        if (batch.size() >= SCAN_BATCH_SIZE) {
+                            connection.keyCommands().del(batch.toArray(new byte[0][]));
+                            totalDeleted += batch.size();
+                            batch.clear();
+                        }
+                    }
+                    if (!batch.isEmpty()) {
+                        connection.keyCommands().del(batch.toArray(new byte[0][]));
+                        totalDeleted += batch.size();
+                    }
+                }
+                log.info("Cleared {} rate limit keys from Redis with prefix '{}'", totalDeleted, keyPrefix);
                 return null;
             });
         } catch (Exception e) {
-            log.error("Error clearing rate limiting data from Redis: {}", e.getMessage());
-        }
-    }
-
-
-    private void clearPattern(RedisConnection connection, byte[] pattern) {
-        var passwordResetCompleteKeys = connection.keys(pattern);
-
-        if (!passwordResetCompleteKeys.isEmpty()) {
-            connection.del(passwordResetCompleteKeys.toArray(new byte[0][]));
-            log.info("Cleared {} password reset keys from Redis with prefix '{}'",
-                    passwordResetCompleteKeys.size(), PasswordResetServiceImpl.PASSWORD_RESET_KEY_PREFIX);
-        } else {
-            log.info("No rate limiting keys found with prefix '{}'", PasswordResetServiceImpl.PASSWORD_RESET_KEY_PREFIX);
+            log.error("Error clearing rate limiting data from Redis: {}", LogSanitizer.sanitize(e.getMessage()));
         }
     }
 }

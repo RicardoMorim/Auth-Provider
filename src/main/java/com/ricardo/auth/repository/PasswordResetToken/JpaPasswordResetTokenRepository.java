@@ -64,6 +64,10 @@ public interface JpaPasswordResetTokenRepository extends PasswordResetTokenRepos
     @Query("SELECT COUNT(t) > 0 FROM PasswordResetToken t WHERE t.token = :token AND t.used = false AND t.expiryDate > :now")
     boolean existsByTokenAndNotUsed(@Param("token") String token, @Param("now") Instant now);
 
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE PasswordResetToken t SET t.used = true, t.usedAt = :now WHERE t.token = :token AND t.used = false AND t.expiryDate > :now")
+    int consumeTokenIfValid(@Param("token") String token, @Param("now") Instant now);
+
     @Modifying
     @Query("UPDATE PasswordResetToken t SET t.used = true, t.usedAt = :usedAt WHERE t.token = :token")
     void markTokenAsUsed(@Param("token") String token, @Param("usedAt") Instant usedAt);

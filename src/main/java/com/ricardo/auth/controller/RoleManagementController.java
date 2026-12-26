@@ -26,6 +26,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -155,7 +156,7 @@ public class RoleManagementController<U extends AuthUser<ID, R>, R extends Role,
             log.warn("Security violation accessing user roles for username: {}", LogSanitizer.sanitize(username));
             return ResponseEntity.status(403).build();
         } catch (Exception e) {
-            log.error("Error retrieving user roles for username: {}", LogSanitizer.sanitize(username));
+            log.error("Error retrieving user roles for username: {}", LogSanitizer.sanitize(username), e);
             return ResponseEntity.status(500).build();
         }
     }
@@ -224,19 +225,19 @@ public class RoleManagementController<U extends AuthUser<ID, R>, R extends Role,
             ));
 
         } catch (ResourceNotFoundException e) {
-            log.warn("User or role not found for username: {}: {}", LogSanitizer.sanitize(username), e.getMessage());
+            log.warn("User or role not found for username: {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
             return ResponseEntity.status(404)
-                    .body(Map.of("error", e.getMessage()));
+                    .body(Map.of("error", "User or role not found."));
         } catch (IllegalArgumentException e) {
             log.warn("Invalid role addition request for username {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", e.getMessage()));
+                    .body(Map.of("error", LogSanitizer.sanitize(e.getMessage())));
         } catch (SecurityException e) {
             log.warn("Security violation adding role to username: {}", LogSanitizer.sanitize(username));
             return ResponseEntity.status(403)
                     .body(Map.of("error", "Insufficient permissions."));
         } catch (Exception e) {
-            log.error("Error adding role to user: {}", LogSanitizer.sanitize(username));
+            log.error("Error adding role to user: {}", LogSanitizer.sanitize(username), e);
             return ResponseEntity.status(500)
                     .body(Map.of("error", "An error occurred while adding the role."));
         }
@@ -305,16 +306,20 @@ public class RoleManagementController<U extends AuthUser<ID, R>, R extends Role,
                     "role", request.getRoleName()
             ));
 
+        } catch (ResourceNotFoundException e) {
+            log.warn("User or role not found for username: {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
+            return ResponseEntity.status(404)
+                    .body(Map.of("error", "User or role not found."));
         } catch (IllegalArgumentException e) {
             log.warn("Invalid role removal request for username {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", e.getMessage()));
+                    .body(Map.of("error", LogSanitizer.sanitize(e.getMessage())));
         } catch (SecurityException e) {
             log.warn("Security violation removing role from username: {}", LogSanitizer.sanitize(username));
             return ResponseEntity.status(403)
                     .body(Map.of("error", "Insufficient permissions."));
         } catch (Exception e) {
-            log.error("Error removing role from user: {}", LogSanitizer.sanitize(username));
+            log.error("Error removing role from user: {}", LogSanitizer.sanitize(username), e);
             return ResponseEntity.status(500)
                     .body(Map.of("error", "An error occurred while removing the role."));
         }
@@ -369,32 +374,37 @@ public class RoleManagementController<U extends AuthUser<ID, R>, R extends Role,
         try {
             String validatedUsername = validateUsername(username);
             ID userId = getUserIdByUsername(validatedUsername);
+            List<String> rolesToAdd = request.getRolesToAdd() != null ? request.getRolesToAdd() : List.of();
+            List<String> rolesToRemove = request.getRolesToRemove() != null ? request.getRolesToRemove() : List.of();
 
-            roleService.bulkUpdateUserRoles(userId, request.getRolesToAdd(),
-                    request.getRolesToRemove(), request.getReason());
+            roleService.bulkUpdateUserRoles(userId, rolesToAdd, rolesToRemove, request.getReason());
 
             log.info("Bulk role update completed for user {} - Added: {}, Removed: {}",
                     LogSanitizer.sanitize(validatedUsername),
-                    LogSanitizer.sanitize(String.join(", ", request.getRolesToAdd())),
-                    LogSanitizer.sanitize(String.join(", ", request.getRolesToRemove())));
+                    LogSanitizer.sanitize(String.join(", ", rolesToAdd)),
+                    LogSanitizer.sanitize(String.join(", ", rolesToRemove)));
 
             return ResponseEntity.ok(Map.of(
                     "message", "Roles updated successfully.",
                     "username", validatedUsername,
-                    "addedRoles", String.join(", ", request.getRolesToAdd()),
-                    "removedRoles", String.join(", ", request.getRolesToRemove())
+                    "addedRoles", String.join(", ", rolesToAdd),
+                    "removedRoles", String.join(", ", rolesToRemove)
             ));
 
+        } catch (ResourceNotFoundException e) {
+            log.warn("User not found in bulk role update for username: {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
+            return ResponseEntity.status(404)
+                    .body(Map.of("error", "User not found."));
         } catch (IllegalArgumentException e) {
             log.warn("Invalid bulk role update request for username {}: {}", LogSanitizer.sanitize(username), LogSanitizer.sanitize(e.getMessage()));
             return ResponseEntity.badRequest()
-                    .body(Map.of("error", e.getMessage()));
+                    .body(Map.of("error", LogSanitizer.sanitize(e.getMessage())));
         } catch (SecurityException e) {
             log.warn("Security violation in bulk role update for username: {}", LogSanitizer.sanitize(username));
             return ResponseEntity.status(403)
                     .body(Map.of("error", "Insufficient permissions."));
         } catch (Exception e) {
-            log.error("Error in bulk role update for user: {}", LogSanitizer.sanitize(username));
+            log.error("Error in bulk role update for user: {}", LogSanitizer.sanitize(username), e);
             return ResponseEntity.status(500)
                     .body(Map.of("error", "An error occurred while updating roles."));
         }

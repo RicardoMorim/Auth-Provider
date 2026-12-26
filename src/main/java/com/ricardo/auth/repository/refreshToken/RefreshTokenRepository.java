@@ -125,6 +125,24 @@ public interface RefreshTokenRepository {
     int countActiveTokensByUser(String userEmail);
 
     /**
+     * Atomically revokes an active (non-revoked, non-expired) refresh token by its stored hash.
+     *
+     * @param tokenHash the hashed token value
+     * @param now       the current timestamp
+     * @return number of rows updated (1 if active token was revoked, 0 if missing/already revoked/expired)
+     */
+    default int revokeTokenIfActive(String tokenHash, Instant now) {
+        Optional<RefreshToken> tokenOpt = findValidToken(tokenHash, now);
+        if (tokenOpt.isEmpty()) {
+            return 0;
+        }
+        RefreshToken token = tokenOpt.get();
+        token.setRevoked(true);
+        saveToken(token);
+        return 1;
+    }
+
+    /**
      * Delete all.
      */
     void deleteAll();

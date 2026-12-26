@@ -7,6 +7,15 @@ The system uses **secure HTTP-only cookie authentication** for maximum security 
 
 ## Accessing Swagger UI
 
+OpenAPI / Swagger UI endpoints require authentication by default (`ricardo.auth.openapi.public-access=false`). For local development, enable public access in your `dev` profile:
+
+```yaml
+ricardo:
+  auth:
+    openapi:
+      public-access: true
+```
+
 After starting your Spring Boot application, you can access the Swagger UI at:
 
 - **Development**: `http://localhost:8080/swagger-ui/index.html`
@@ -26,7 +35,7 @@ After starting your Spring Boot application, you can access the Swagger UI at:
 **Configuration:**
 
 - Access token cookie: `access_token` (path: `/`)
-- Refresh token cookie: `refresh_token` (path: `/api/auth/refresh`)
+- Refresh token cookie: `refresh_token` (path: `/api/auth`)
 - All cookies use maximum security settings when HTTPS is enabled
 
 **In Swagger UI:**
@@ -72,7 +81,7 @@ ricardo:
         secure: true
         http-only: true
         same-site: Strict
-        path: /api/auth/refresh
+        path: /api/auth
 ```
 
 ## 🌐 CORS Support
@@ -106,32 +115,39 @@ fetch('/api/auth/login', {
 
 ## API Endpoints Documentation
 
-### Authentication Endpoints
+### Authentication & Discovery Endpoints
 
+- `GET /api/csrf-token` - Retrieve CSRF token (`XSRF-TOKEN` cookie)
+- `GET /api/auth/.well-known/jwks.json` - Public RSA JWK Set (RS256)
 - `POST /api/auth/login` - User login with credentials
 - `POST /api/auth/refresh` - Refresh JWT token
-- `POST /api/auth/logout` - User logout
+- `POST /api/auth/logout` - User logout & token revocation
 - `GET /api/auth/me` - Get current user information
+- `POST /api/auth/revoke` - Revoke token (Admin only)
 
 ### User Management Endpoints
 
-- `GET /api/users` - List all users (Admin only)
-- `POST /api/users` - Create new user (Admin only)
-- `GET /api/users/{userId}` - Get user by ID
-- `PUT /api/users/{userId}` - Update user
-- `DELETE /api/users/{userId}` - Delete user (Admin only)
+- `POST /api/users/create` - Register a new user (public)
+- `GET /api/users` - List users with pagination (Admin only)
+- `GET /api/users/search` - Search users (Admin only)
+- `GET /api/users/{username}` - Get user by username (Owner/Admin)
+- `GET /api/users/email/{email}` - Get user by email (Admin only)
+- `GET /api/users/exists/{email}` - Check user existence (Admin only)
+- `PUT /api/users/update/{username}` - Update user (Owner/Admin)
+- `DELETE /api/users/delete/{username}` - Delete user (Owner/Admin)
 
-### Role Management Endpoints
+### Role Management Endpoints (Admin Only)
 
-- `GET /api/users/{userId}/roles` - Get user roles
-- `POST /api/users/{userId}/roles` - Add role to user
-- `DELETE /api/users/{userId}/roles` - Remove role from user
-- `PUT /api/users/{userId}/roles/bulk` - Bulk update user roles
+- `GET /api/users/{username}/roles` - Get user roles
+- `POST /api/users/{username}/roles` - Add role to user
+- `DELETE /api/users/{username}/roles` - Remove role from user
+- `PUT /api/users/{username}/roles/bulk` - Bulk update user roles
 
 ### Password Reset Endpoints
 
-- `POST /api/auth/password-reset` - Request password reset
-- `PUT /api/auth/password-reset` - Complete password reset
+- `POST /api/auth/reset-request` - Request password reset
+- `GET /api/auth/reset/{token}/validate` - Validate password reset token
+- `POST /api/auth/reset/{token}` - Complete password reset
 
 ## Security Features
 
@@ -182,20 +198,21 @@ You can also import the OpenAPI specification into Postman:
 
 ### 1. User Registration Flow
 
-1. Admin creates user via `POST /api/users`
+1. Register user via `POST /api/users/create`
 2. User logs in via `POST /api/auth/login`
 3. User gets profile via `GET /api/auth/me`
 
 ### 2. Role Assignment
 
-1. Get user roles via `GET /api/users/{userId}/roles`
-2. Add role via `POST /api/users/{userId}/roles`
-3. Verify changes via `GET /api/users/{userId}/roles`
+1. Get user roles via `GET /api/users/{username}/roles`
+2. Add role via `POST /api/users/{username}/roles` (with `X-XSRF-TOKEN`)
+3. Verify changes via `GET /api/users/{username}/roles`
 
 ### 3. Password Reset
 
-1. Request reset via `POST /api/auth/password-reset`
-2. Complete reset via `PUT /api/auth/password-reset`
+1. Request reset via `POST /api/auth/reset-request`
+2. Optionally validate token via `GET /api/auth/reset/{token}/validate`
+3. Complete reset via `POST /api/auth/reset/{token}`
 
 ## Troubleshooting
 
@@ -212,4 +229,5 @@ For additional help, refer to:
 
 - [Security Guide](security-guide.md)
 - [Getting Started](getting-started.md)
-- [Troubleshooting](troubleshooting/index.md)
+- [Properties Quick Reference](properties-quick-reference.md)
+- [API Reference](api-reference.md)

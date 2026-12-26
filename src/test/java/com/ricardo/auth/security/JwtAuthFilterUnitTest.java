@@ -2,6 +2,7 @@ package com.ricardo.auth.security;
 
 import com.ricardo.auth.autoconfig.AuthProperties;
 import com.ricardo.auth.core.JwtService;
+import com.ricardo.auth.core.ParsedJwt;
 import com.ricardo.auth.core.TokenBlocklist;
 import io.jsonwebtoken.MalformedJwtException;
 import jakarta.servlet.FilterChain;
@@ -15,13 +16,13 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.io.IOException;
+import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class JwtAuthFilterUnitTest {
@@ -50,147 +51,110 @@ class JwtAuthFilterUnitTest {
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenCookieMissing() throws ServletException, IOException {
+    void doFilterInternal_shouldLeaveUnauthenticated_whenCookieMissing() throws ServletException, IOException {
         JwtAuthFilter filter = newFilter(mock(JwtService.class), mock(TokenBlocklist.class), false, "/");
 
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", null));
-
-        assertEquals(401, response.getStatus());
-        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", null));
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenSecureCookieExpectedOnInsecureRequest() throws ServletException, IOException {
+    void doFilterInternal_shouldNotAuthenticate_whenSecureCookieExpectedOnInsecureRequest() throws ServletException, IOException {
         JwtAuthFilter filter = newFilter(mock(JwtService.class), mock(TokenBlocklist.class), true, "/");
 
         MockHttpServletRequest request = request("/api/private", TOKEN);
         request.setSecure(false);
-        MockHttpServletResponse response = runFilter(filter, request);
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request);
     }
 
     @Test
-    void doFilterInternal_shouldContinue_whenForwardedProtoIsHttps() throws ServletException, IOException {
+    void doFilterInternal_shouldIgnoreSpoofedForwardedProtoOnInsecureRequest() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
-        when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(true);
-        when(jwtService.extractSubject(TOKEN)).thenReturn("user@example.com");
-        when(jwtService.extractRoles(TOKEN)).thenReturn(List.of("ROLE_USER"));
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, true, "/");
 
         MockHttpServletRequest request = request("/api/private", TOKEN);
         request.setSecure(false);
         request.addHeader("X-Forwarded-Proto", "https");
-        MockHttpServletResponse response = new MockHttpServletResponse();
-        FilterChain chain = mock(FilterChain.class);
+        request.addHeader("X-Forwarded-Scheme", "https");
 
-        filter.doFilterInternal(request, response, chain);
-
-        verify(chain).doFilter(request, response);
-        assertEquals(200, response.getStatus());
-    }
-
-    @Test
-    void doFilterInternal_shouldReturn401_whenCookiePathMismatch() throws ServletException, IOException {
-        JwtAuthFilter filter = newFilter(mock(JwtService.class), mock(TokenBlocklist.class), false, "/api/auth");
-
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
-    }
-
-    @Test
-    void doFilterInternal_shouldReturn401_whenTokenFormatInvalid() throws ServletException, IOException {
-        JwtService jwtService = mock(JwtService.class);
-        TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
-        JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
-
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", "invalid-token"));
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request);
         verifyNoInteractions(jwtService, tokenBlocklist);
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenTokenRevoked() throws ServletException, IOException {
+    void doFilterInternal_shouldNotAuthenticate_whenCookiePathMismatch() throws ServletException, IOException {
+        JwtAuthFilter filter = newFilter(mock(JwtService.class), mock(TokenBlocklist.class), false, "/api/auth");
+
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/auth-evil", TOKEN));
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", TOKEN));
+    }
+
+    @Test
+    void doFilterInternal_shouldNotAuthenticate_whenTokenFormatInvalid() throws ServletException, IOException {
+        JwtService jwtService = mock(JwtService.class);
+        TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
+        JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
+
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", "invalid-token"));
+        verifyNoInteractions(jwtService, tokenBlocklist);
+    }
+
+    @Test
+    void doFilterInternal_shouldNotAuthenticate_whenTokenRevoked() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
         when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(true);
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", TOKEN));
         verify(tokenBlocklist).isRevoked(TOKEN);
         verifyNoInteractions(jwtService);
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenJwtServiceSaysInvalid() throws ServletException, IOException {
+    void doFilterInternal_shouldNotAuthenticate_whenJwtServiceSaysInvalid() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
         when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(false);
+        when(jwtService.parseAndValidate(TOKEN)).thenReturn(Optional.empty());
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", TOKEN));
+        verify(jwtService, times(1)).parseAndValidate(TOKEN);
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenJwtParsingThrowsMalformed() throws ServletException, IOException {
+    void doFilterInternal_shouldNotAuthenticate_whenJwtParsingThrowsMalformed() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
         when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenThrow(new MalformedJwtException("bad token"));
+        when(jwtService.parseAndValidate(TOKEN)).thenThrow(new MalformedJwtException("bad token"));
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", TOKEN));
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenSubjectMissing() throws ServletException, IOException {
+    void doFilterInternal_shouldNotAuthenticate_whenSubjectMissing() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
         when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(true);
-        when(jwtService.extractSubject(TOKEN)).thenReturn("  ");
-        when(jwtService.extractRoles(TOKEN)).thenReturn(List.of("ROLE_USER"));
+        when(jwtService.parseAndValidate(TOKEN)).thenReturn(
+                Optional.of(new ParsedJwt("  ", null, List.of("ROLE_USER"), new Date(System.currentTimeMillis() + 60_000)))
+        );
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
+        runFilterExpectingUnauthenticatedDelegation(filter, request("/api/private", TOKEN));
     }
 
     @Test
-    void doFilterInternal_shouldReturn401_whenRolesMissing() throws ServletException, IOException {
+    void doFilterInternal_shouldAuthenticateWithEmptyRoles_whenRolesListEmpty() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
         when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(true);
-        when(jwtService.extractSubject(TOKEN)).thenReturn("user@example.com");
-        when(jwtService.extractRoles(TOKEN)).thenReturn(null);
-        JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
-
-        MockHttpServletResponse response = runFilter(filter, request("/api/private", TOKEN));
-
-        assertEquals(401, response.getStatus());
-    }
-
-    @Test
-    void doFilterInternal_shouldAuthenticateAndContinue_whenTokenValid() throws ServletException, IOException {
-        JwtService jwtService = mock(JwtService.class);
-        TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
-        when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(true);
-        when(jwtService.extractSubject(TOKEN)).thenReturn("user@example.com");
-        when(jwtService.extractRoles(TOKEN)).thenReturn(List.of("ROLE_USER", "ROLE_ADMIN"));
+        when(jwtService.parseAndValidate(TOKEN)).thenReturn(
+                Optional.of(new ParsedJwt("user@example.com", null, List.of(), new Date(System.currentTimeMillis() + 60_000)))
+        );
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
         MockHttpServletRequest request = request("/api/private", TOKEN);
@@ -202,16 +166,36 @@ class JwtAuthFilterUnitTest {
         verify(chain).doFilter(request, response);
         assertNotNull(SecurityContextHolder.getContext().getAuthentication());
         assertEquals("user@example.com", SecurityContextHolder.getContext().getAuthentication().getName());
+        assertEquals(0, SecurityContextHolder.getContext().getAuthentication().getAuthorities().size());
+    }
+
+    @Test
+    void doFilterInternal_shouldAuthenticateInSinglePass_whenTokenValid() throws ServletException, IOException {
+        JwtService jwtService = mock(JwtService.class);
+        TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
+        when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
+        when(jwtService.parseAndValidate(TOKEN)).thenReturn(
+                Optional.of(new ParsedJwt("user@example.com", "uid-1", List.of("ROLE_USER", "ROLE_ADMIN"), new Date(System.currentTimeMillis() + 60_000)))
+        );
+        JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
+
+        MockHttpServletRequest request = request("/api/private", TOKEN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain chain = mock(FilterChain.class);
+
+        filter.doFilterInternal(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        verify(jwtService, times(1)).parseAndValidate(TOKEN);
+        verifyNoMoreInteractions(jwtService);
+        assertNotNull(SecurityContextHolder.getContext().getAuthentication());
+        assertEquals("user@example.com", SecurityContextHolder.getContext().getAuthentication().getName());
     }
 
     @Test
     void doFilterInternal_shouldNotOverrideExistingAuthentication() throws ServletException, IOException {
         JwtService jwtService = mock(JwtService.class);
         TokenBlocklist tokenBlocklist = mock(TokenBlocklist.class);
-        when(tokenBlocklist.isRevoked(TOKEN)).thenReturn(false);
-        when(jwtService.isTokenValid(TOKEN)).thenReturn(true);
-        when(jwtService.extractSubject(TOKEN)).thenReturn("new@example.com");
-        when(jwtService.extractRoles(TOKEN)).thenReturn(List.of("ROLE_USER"));
         JwtAuthFilter filter = newFilter(jwtService, tokenBlocklist, false, "/");
 
         SecurityContextHolder.getContext().setAuthentication(
@@ -225,6 +209,7 @@ class JwtAuthFilterUnitTest {
         filter.doFilterInternal(request, response, chain);
 
         verify(chain).doFilter(request, response);
+        verifyNoInteractions(jwtService, tokenBlocklist);
         assertEquals("existing@example.com", SecurityContextHolder.getContext().getAuthentication().getName());
     }
 
@@ -244,12 +229,12 @@ class JwtAuthFilterUnitTest {
         return request;
     }
 
-    private MockHttpServletResponse runFilter(JwtAuthFilter filter, MockHttpServletRequest request)
+    private void runFilterExpectingUnauthenticatedDelegation(JwtAuthFilter filter, MockHttpServletRequest request)
             throws ServletException, IOException {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
         filter.doFilterInternal(request, response, chain);
-        verify(chain, never()).doFilter(any(), any());
-        return response;
+        verify(chain).doFilter(request, response);
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
     }
 }

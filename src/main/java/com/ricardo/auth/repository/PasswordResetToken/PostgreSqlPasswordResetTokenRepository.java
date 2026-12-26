@@ -123,6 +123,13 @@ public class PostgreSqlPasswordResetTokenRepository implements PasswordResetToke
     }
 
     @Override
+    public int consumeTokenIfValid(String tokenHash, Instant now) {
+        String sql = "UPDATE " + getTableName() + " SET used = true, used_at = ? WHERE token = ? AND used = false AND expiry_date > ?";
+        Timestamp ts = Timestamp.from(now);
+        return jdbcTemplate.update(sql, ts, tokenHash, ts);
+    }
+
+    @Override
     public void markTokenAsUsed(String token, Instant usedAt) {
         String sql = "UPDATE " + getTableName() + " SET used = true, used_at = ? WHERE token = ?";
         jdbcTemplate.update(sql, Timestamp.from(usedAt), token);

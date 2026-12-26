@@ -11,18 +11,22 @@ import com.ricardo.auth.helper.IdConverter;
 import com.ricardo.auth.helper.LogSanitizer;
 import com.ricardo.auth.repository.PasswordResetToken.PasswordResetTokenRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Optional;
 
 
@@ -59,6 +63,9 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
     private final IdConverter<ID> idConverter;
     private final CacheManager cacheManager;
 
+    private ObjectProvider<RefreshTokenService<?, ?, ?>> refreshTokenServiceProvider;
+    private RefreshTokenService<?, ?, ?> directRefreshTokenService;
+
     /**
      * Instantiates a new Password reset service.
      *
@@ -92,6 +99,14 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         this.cacheManager = cacheManager;
     }
 
+    @Autowired(required = false)
+    public void setRefreshTokenServiceProvider(ObjectProvider<RefreshTokenService<?, ?, ?>> provider) {
+        this.refreshTokenServiceProvider = provider;
+    }
+
+    public void setRefreshTokenService(RefreshTokenService<?, ?, ?> refreshTokenService) {
+        this.directRefreshTokenService = refreshTokenService;
+    }
 
     /**
      * Hash the raw reset token using SHA-256 and encode as Base64 URL-safe (no padding).
@@ -118,26 +133,39 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
             return;
         }
         long startTime = System.currentTimeMillis();
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
 
         try {
-            if (!isValidEmail(email)) {
-                log.warn("Invalid email format for password reset: {}", LogSanitizer.sanitize(email));
+            if (!isValidEmail(normalizedEmail)) {
+                log.warn("Invalid email format for password reset: {}", maskEmail(normalizedEmail));
                 return;
             }
 
-            U user = userService.getUserByEmail(email);
+            // Per-email throttling to prevent distributed email bombing without revealing account existence
+            int maxAttempts = authProperties.getPasswordReset().getMaxAttempts();
+            long windowMs = authProperties.getPasswordReset().getTimeWindowMs();
+            if (maxAttempts > 0 && windowMs > 0) {
+                Instant since = Instant.now().minusMillis(windowMs);
+                int recentAttempts = tokenRepository.countResetAttemptsForEmailSince(normalizedEmail, since);
+                if (recentAttempts >= maxAttempts) {
+                    log.warn("Per-email password reset throttle reached for {}", maskEmail(normalizedEmail));
+                    return;
+                }
+            }
+
+            U user = userService.getUserByEmail(normalizedEmail);
 
             if (user == null) {
-                log.info("Password reset requested for non-existent email: {}", LogSanitizer.sanitize(email));
+                log.info("Password reset requested for non-existent email: {}", maskEmail(normalizedEmail));
                 return;
             }
 
             processPasswordResetRequest(user);
 
-            log.info("Password reset requested for email: {}", LogSanitizer.sanitize(email));
+            log.info("Password reset requested for email: {}", maskEmail(normalizedEmail));
 
         } catch (ResourceNotFoundException e) {
-            log.info("Password reset requested for non-existent email: {}", LogSanitizer.sanitize(email));
+            log.info("Password reset requested for non-existent email: {}", maskEmail(normalizedEmail));
             return;
         } finally {
             ensureMinimumProcessingTime(startTime, 500);
@@ -156,6 +184,7 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         }
 
         String hashedToken = hashToken(token);
+        Instant now = Instant.now();
         long findTokenStartTime = System.currentTimeMillis();
         log.debug("Attempting to find password reset token");
         Optional<PasswordResetToken> tokenOpt = tokenRepository.findByTokenAndNotUsed(hashedToken);
@@ -173,9 +202,16 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
             throw new SecurityException("Token has expired");
         }
 
+        // Atomic single-use token consumption before modifying password to prevent TOCTOU replay
+        int consumed = tokenRepository.consumeTokenIfValid(hashedToken, now);
+        if (consumed != 1) {
+            log.warn("Password reset token already consumed or expired during atomic check");
+            throw new SecurityException("Invalid or expired token");
+        }
+
         U user = userService.getUserByEmail(resetToken.getEmail());
         if (user == null) {
-            log.warn("Password reset token used for non-existent user: {}", LogSanitizer.sanitize(resetToken.getEmail()));
+            log.warn("Password reset token used for non-existent user: {}", maskEmail(resetToken.getEmail()));
             throw new SecurityException("Invalid token");
         }
 
@@ -183,19 +219,15 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         user.setPassword(encodedPassword);
         userService.updatePassword(user.getId(), encodedPassword);
 
-        resetToken.setUsed(true);
-        resetToken.setUsedAt(Instant.now());
-        long saveTokenStartTime = System.currentTimeMillis();
-        log.debug("Attempting to mark password reset token as used for user: {}", LogSanitizer.sanitize(user.getEmail()));
-        tokenRepository.saveToken(resetToken);
-        log.info("Password reset token for user {} marked as used in {}ms", LogSanitizer.sanitize(user.getEmail()), System.currentTimeMillis() - saveTokenStartTime);
-
         long invalidateStartTime = System.currentTimeMillis();
-        log.debug("Attempting to invalidate other password reset tokens for user: {}", LogSanitizer.sanitize(user.getEmail()));
-        tokenRepository.invalidateTokensForUser(user.getEmail(), Instant.now());
-        log.info("Other password reset tokens for user {} invalidated in {}ms", LogSanitizer.sanitize(user.getEmail()), System.currentTimeMillis() - invalidateStartTime);
+        log.debug("Attempting to invalidate other password reset tokens for user: {}", maskEmail(user.getEmail()));
+        tokenRepository.invalidateTokensForUser(user.getEmail(), now);
+        log.info("Other password reset tokens invalidated in {}ms", System.currentTimeMillis() - invalidateStartTime);
 
-        log.info("Password reset completed for user: {}", LogSanitizer.sanitize(user.getEmail()));
+        // Revoke all active refresh tokens so compromised sessions cannot persist after password reset
+        revokeAllUserRefreshTokens(user.getEmail());
+
+        log.info("Password reset completed for user: {}", maskEmail(user.getEmail()));
 
         eventPublisher.publishEvent(new PasswordResetCompletedEvent(
                 LogSanitizer.sanitize(user.getUsername()),
@@ -207,6 +239,7 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         evictCache("userByUsername", user.getUsername());
         evictCache("userExists", user.getEmail());
         clearCache("users");
+        clearCache("allUsersList");
         clearCache("adminCount");
     }
 
@@ -227,9 +260,9 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
 
     private void processPasswordResetRequest(U user) {
         long invalidateStartTime = System.currentTimeMillis();
-        log.debug("Attempting to invalidate existing password reset tokens for user: {}", LogSanitizer.sanitize(user.getEmail()));
+        log.debug("Attempting to invalidate existing password reset tokens for user: {}", maskEmail(user.getEmail()));
         tokenRepository.invalidateTokensForUser(user.getEmail(), Instant.now());
-        log.info("Existing password reset tokens for user {} invalidated in {}ms", LogSanitizer.sanitize(user.getEmail()), System.currentTimeMillis() - invalidateStartTime);
+        log.info("Existing password reset tokens invalidated in {}ms", System.currentTimeMillis() - invalidateStartTime);
 
         String token = generateSecureToken();
         String hashedToken = hashToken(token);
@@ -241,9 +274,9 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         );
 
         long saveTokenStartTime = System.currentTimeMillis();
-        log.debug("Attempting to save new password reset token for user: {}", LogSanitizer.sanitize(user.getEmail()));
+        log.debug("Attempting to save new password reset token for user: {}", maskEmail(user.getEmail()));
         tokenRepository.saveToken(resetToken);
-        log.info("New password reset token for user {} saved in {}ms", LogSanitizer.sanitize(user.getEmail()), System.currentTimeMillis() - saveTokenStartTime);
+        log.info("New password reset token saved in {}ms", System.currentTimeMillis() - saveTokenStartTime);
 
         sendPasswordResetEmail(user, token);
 
@@ -254,7 +287,8 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
     }
 
     private String generateSecureToken() {
-        byte[] tokenBytes = new byte[authProperties.getPasswordReset().getTokenLength()];
+        int tokenLength = Math.max(authProperties.getPasswordReset().getTokenLength(), 32);
+        byte[] tokenBytes = new byte[tokenLength];
         secureRandom.nextBytes(tokenBytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
     }
@@ -262,7 +296,8 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
     private boolean isValidEmail(String email) {
         return email != null &&
                 !email.trim().isEmpty() &&
-                email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+                email.length() <= 254 &&
+                email.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\z");
     }
 
     private void sendPasswordResetEmail(U user, String token) {
@@ -273,7 +308,7 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         boolean sent = emailSenderService.sendEmail(user.getEmail(), subject, body);
 
         if (!sent) {
-            log.error("Failed to send password reset email to: {}", LogSanitizer.sanitize(user.getEmail()));
+            log.error("Failed to send password reset email to: {}", maskEmail(user.getEmail()));
             throw new RuntimeException("Failed to send password reset email");
         }
     }
@@ -291,6 +326,30 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
             } else if (!normalizedBaseUrl.startsWith("https://")) {
                 throw new IllegalStateException("Password reset base URL must use HTTPS when requireHttps is enabled");
             }
+        }
+
+        URI uri;
+        try {
+            uri = URI.create(normalizedBaseUrl);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Password reset base URL is malformed", e);
+        }
+
+        String scheme = uri.getScheme();
+        if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
+            throw new IllegalStateException("Password reset base URL must use http or https scheme");
+        }
+        if (authProperties.getPasswordReset().isRequireHttps() && !"https".equalsIgnoreCase(scheme)) {
+            throw new IllegalStateException("Password reset base URL must use HTTPS when requireHttps is enabled");
+        }
+        if (!StringUtils.hasText(uri.getHost())) {
+            throw new IllegalStateException("Password reset base URL must include a valid host");
+        }
+        if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalStateException("Password reset base URL must not contain userinfo, query, or fragment");
+        }
+        if ("localhost".equalsIgnoreCase(uri.getHost()) || "127.0.0.1".equals(uri.getHost())) {
+            log.warn("Password reset base URL points to localhost ({}); ensure ricardo.auth.base-url is configured for production", uri.getHost());
         }
 
         return normalizedBaseUrl + (normalizedBaseUrl.endsWith("/") ? ("api/auth/reset/" + token) : ("/api/auth/reset/" + token));
@@ -320,6 +379,30 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
         );
     }
 
+    private void revokeAllUserRefreshTokens(String email) {
+        if (email == null || email.isBlank()) {
+            return;
+        }
+        RefreshTokenService<?, ?, ?> service = directRefreshTokenService != null
+                ? directRefreshTokenService
+                : (refreshTokenServiceProvider != null ? refreshTokenServiceProvider.getIfAvailable() : null);
+        if (service != null) {
+            service.revokeAllTokensByEmail(email);
+        }
+    }
+
+    private static String maskEmail(String email) {
+        if (email == null) {
+            return "null";
+        }
+        String sanitized = LogSanitizer.sanitize(email);
+        int at = sanitized.indexOf('@');
+        if (at <= 1) {
+            return "***";
+        }
+        return sanitized.charAt(0) + "***" + sanitized.substring(at);
+    }
+
     private void ensureMinimumProcessingTime(long startTime, long minimumMs) {
         long elapsed = System.currentTimeMillis() - startTime;
         if (elapsed < minimumMs) {
@@ -332,6 +415,9 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
     }
 
     private void evictCache(String cacheName, Object key) {
+        if (cacheManager == null || key == null) {
+            return;
+        }
         Cache cache = cacheManager.getCache(cacheName);
         if (cache != null) {
             cache.evict(key);
@@ -339,6 +425,9 @@ public class PasswordResetServiceImpl<U extends AuthUser<ID, R>, R extends Role,
     }
 
     private void clearCache(String cacheName) {
+        if (cacheManager == null) {
+            return;
+        }
         Cache cache = cacheManager.getCache(cacheName);
         if (cache != null) {
             cache.clear();

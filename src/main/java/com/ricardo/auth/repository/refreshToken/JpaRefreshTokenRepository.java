@@ -10,13 +10,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The interface Jpa refresh token repository.
  */
 @NoRepositoryBean
 public interface JpaRefreshTokenRepository
-        extends RefreshTokenRepository, JpaRepository<RefreshToken, Long> {
+        extends RefreshTokenRepository, JpaRepository<RefreshToken, UUID> {
 
     @Override
     default RefreshToken saveToken(RefreshToken refreshToken) {
@@ -28,6 +29,11 @@ public interface JpaRefreshTokenRepository
 
     @Query("SELECT rt FROM RefreshToken rt WHERE rt.token = :token AND rt.revoked = false AND rt.expiryDate > :now")
     Optional<RefreshToken> findValidToken(@Param("token") String token, @Param("now") Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("UPDATE RefreshToken rt SET rt.revoked = true WHERE rt.token = :token AND rt.revoked = false AND rt.expiryDate > :now")
+    int revokeTokenIfActive(@Param("token") String token, @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE RefreshToken rt SET rt.revoked = true WHERE rt.userEmail = :email")

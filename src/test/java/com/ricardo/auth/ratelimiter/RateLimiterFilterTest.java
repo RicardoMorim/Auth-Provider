@@ -48,7 +48,7 @@ class RateLimiterFilterTest {
         IpResolver ipResolver = mock(IpResolver.class);
         when(rateLimiter.isEnabled()).thenReturn(true);
         when(ipResolver.resolveIp(any())).thenReturn("10.0.0.1");
-        when(rateLimiter.allowRequest("10.0.0.1")).thenReturn(false);
+        when(rateLimiter.allowRequest("ip:10.0.0.1")).thenReturn(false);
 
         RateLimiterFilter filter = new RateLimiterFilter(rateLimiter, ipResolver);
         MockHttpServletRequest request = new MockHttpServletRequest();
@@ -66,7 +66,7 @@ class RateLimiterFilterTest {
         RateLimiter rateLimiter = mock(RateLimiter.class);
         IpResolver ipResolver = mock(IpResolver.class);
         when(rateLimiter.isEnabled()).thenReturn(true);
-        when(rateLimiter.allowRequest("alice@example.com")).thenReturn(true);
+        when(rateLimiter.allowRequest("user:alice@example.com")).thenReturn(true);
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("alice@example.com", "password", Collections.emptyList())
@@ -79,7 +79,7 @@ class RateLimiterFilterTest {
 
         filter.doFilterInternal(request, response, chain);
 
-        verify(rateLimiter).allowRequest("alice@example.com");
+        verify(rateLimiter).allowRequest("user:alice@example.com");
         verify(ipResolver, never()).resolveIp(any());
         assertEquals(200, response.getStatus());
     }
@@ -90,7 +90,7 @@ class RateLimiterFilterTest {
         IpResolver ipResolver = mock(IpResolver.class);
         when(rateLimiter.isEnabled()).thenReturn(true);
         when(ipResolver.resolveIp(any())).thenReturn("127.0.0.1");
-        when(rateLimiter.allowRequest("127.0.0.1")).thenReturn(true);
+        when(rateLimiter.allowRequest("ip:127.0.0.1")).thenReturn(true);
 
         RateLimiterFilter filter = new RateLimiterFilter(rateLimiter, ipResolver);
         MockHttpServletRequest request = new MockHttpServletRequest();
@@ -99,7 +99,7 @@ class RateLimiterFilterTest {
 
         filter.doFilterInternal(request, response, chain);
 
-        verify(rateLimiter).allowRequest("127.0.0.1");
+        verify(rateLimiter).allowRequest("ip:127.0.0.1");
         verify(ipResolver).resolveIp(request);
         assertEquals(200, response.getStatus());
     }

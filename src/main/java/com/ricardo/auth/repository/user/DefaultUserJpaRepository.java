@@ -16,7 +16,7 @@ import java.util.UUID;
  */
 @Repository
 @ConditionalOnMissingBean(name = "userRepository")
-@ConditionalOnProperty(name = "ricardo.auth.repositories", havingValue = "JPA", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ricardo.auth.repository", name = "type", havingValue = "JPA", matchIfMissing = true)
 public interface DefaultUserJpaRepository extends UserJpaRepository<User, AppRole, UUID> {
     // No additional methods needed - inherits everything from UserJpaRepository
 }

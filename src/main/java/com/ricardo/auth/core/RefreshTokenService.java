@@ -71,4 +71,28 @@ public interface RefreshTokenService<U extends AuthUser<ID, R>, R extends Role, 
      * Cleans up expired refresh tokens.
      */
     void cleanupExpiredTokens();
+
+    /**
+     * Atomically rotates a refresh token: validates and revokes the existing token and issues a new one.
+     * Implementations should detect reuse of already-revoked tokens and revoke all tokens for the user.
+     *
+     * @param rawRefreshToken the raw refresh token value presented by the client
+     * @return the newly created refresh token (with rawToken populated)
+     */
+    default RefreshToken rotateRefreshToken(String rawRefreshToken) {
+        RefreshToken existing = findByToken(rawRefreshToken);
+        verifyExpiration(existing);
+        U user = getUserFromRefreshToken(existing);
+        revokeToken(rawRefreshToken);
+        return createRefreshToken(user);
+    }
+
+    /**
+     * Revokes all refresh tokens associated with a given user email address.
+     *
+     * @param email the user's email address
+     */
+    default void revokeAllTokensByEmail(String email) {
+        // Default no-op for backward compatibility with custom implementations
+    }
 }

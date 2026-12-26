@@ -126,8 +126,8 @@ class UserDetailsServiceImplTest {
      */
     @Test
     void loadUserByUsername_shouldThrowExceptionForNonExistentEmail() {
-        // Act & Assert
-        assertThrows(ResourceNotFoundException.class, () -> {
+        // Must throw UsernameNotFoundException so Spring Security DaoAuthenticationProvider applies timing mitigation
+        assertThrows(UsernameNotFoundException.class, () -> {
             userDetailsService.loadUserByUsername("nonexistent@example.com");
         });
     }
@@ -164,15 +164,11 @@ class UserDetailsServiceImplTest {
      * Load user by username should be case sensitive.
      */
     @Test
-    void loadUserByUsername_shouldBeCaseSensitive() {
-        // Act & Assert - Email should be case sensitive
-        assertThrows(ResourceNotFoundException.class, () -> {
-            userDetailsService.loadUserByUsername("TEST@EXAMPLE.COM");
-        });
-
-        assertThrows(ResourceNotFoundException.class, () -> {
-            userDetailsService.loadUserByUsername("Test@Example.Com");
-        });
+    void loadUserByUsername_shouldNormalizeEmailCase() {
+        UserDetails upper = userDetailsService.loadUserByUsername("TEST@EXAMPLE.COM");
+        UserDetails mixed = userDetailsService.loadUserByUsername("Test@Example.Com");
+        assertEquals("testuser", upper.getUsername());
+        assertEquals("testuser", mixed.getUsername());
     }
 
     // ========== MULTIPLE USERS TESTS ==========
@@ -259,19 +255,10 @@ class UserDetailsServiceImplTest {
      * Load user by username should handle whitespace in email.
      */
     @Test
-    void loadUserByUsername_shouldHandleWhitespaceInEmail() {
-        // Act & Assert - Should not find user with whitespace
-        assertThrows(ResourceNotFoundException.class, () -> {
-            userDetailsService.loadUserByUsername(" test@example.com ");
-        });
-
-        assertThrows(ResourceNotFoundException.class, () -> {
-            userDetailsService.loadUserByUsername("test@example.com ");
-        });
-
-        assertThrows(ResourceNotFoundException.class, () -> {
-            userDetailsService.loadUserByUsername(" test@example.com");
-        });
+    void loadUserByUsername_shouldNormalizeWhitespaceInEmail() {
+        assertEquals("testuser", userDetailsService.loadUserByUsername(" test@example.com ").getUsername());
+        assertEquals("testuser", userDetailsService.loadUserByUsername("test@example.com ").getUsername());
+        assertEquals("testuser", userDetailsService.loadUserByUsername(" test@example.com").getUsername());
     }
 
     // ========== PERFORMANCE TESTS ==========
@@ -318,16 +305,14 @@ class UserDetailsServiceImplTest {
      * Load user by username should provide informative error message.
      */
     @Test
-    void loadUserByUsername_shouldProvideInformativeErrorMessage() {
-        // Act & Assert
-        ResourceNotFoundException exception = assertThrows(ResourceNotFoundException.class, () -> {
+    void loadUserByUsername_shouldProvideGenericErrorMessageWithoutReflectingEmail() {
+        UsernameNotFoundException exception = assertThrows(UsernameNotFoundException.class, () -> {
             userDetailsService.loadUserByUsername("nonexistent@example.com");
         });
 
-        // Verify error message is informative
         assertNotNull(exception.getMessage());
         assertFalse(exception.getMessage().isEmpty());
-        assertTrue(exception.getMessage().contains("nonexistent@example.com"));
+        assertFalse(exception.getMessage().contains("nonexistent@example.com"));
     }
 
     // ========== INTEGRATION WITH REPOSITORY TESTS ==========

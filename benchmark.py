@@ -1,3 +1,4 @@
+import os
 import requests
 import time
 import statistics
@@ -13,9 +14,9 @@ from datetime import datetime
 from urllib.parse import quote
 
 # --- Configuration ---
-BASE_URL = "http://localhost:8080"
-USERNAME = "ricardoatm28@gmail.com"
-PASSWORD = "Ricardo@28"
+BASE_URL = os.environ.get("BENCHMARK_BASE_URL", "http://localhost:8080")
+USERNAME = os.environ.get("BENCHMARK_EMAIL", "admin@example.com")
+PASSWORD = os.environ.get("BENCHMARK_PASSWORD", "")
 
 # --- Stress Test Parameters ---
 # Dataset Creation
@@ -74,6 +75,8 @@ def get_csrf_token_value(session):
 
 def login():
     global main_csrf_token_value, main_session_cookies
+    if not PASSWORD:
+        raise ValueError("Set BENCHMARK_PASSWORD environment variable before running benchmark.py")
     session = requests.Session()
 
     try:

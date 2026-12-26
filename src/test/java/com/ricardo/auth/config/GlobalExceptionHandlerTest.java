@@ -70,7 +70,7 @@ class GlobalExceptionHandlerTest {
         // Assert
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals("User not found", response.getBody().getMessage());
+        assertEquals("Resource not found.", response.getBody().getMessage());
     }
 
     /**
@@ -88,7 +88,7 @@ class GlobalExceptionHandlerTest {
         // Assert
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals("Email already exists", response.getBody().getMessage());
+        assertEquals("Resource already exists.", response.getBody().getMessage());
     }
 
     /**
@@ -295,7 +295,7 @@ class GlobalExceptionHandlerTest {
 
         // Assert
         assertNotNull(response.getBody());
-        assertEquals(errorMessage, response.getBody().getMessage());
+        assertEquals("Resource not found.", response.getBody().getMessage());
 
         // Verify error response structure
         ErrorResponse errorResponse = response.getBody();
@@ -335,7 +335,7 @@ class GlobalExceptionHandlerTest {
 
         // Assert
         assertNotNull(response.getBody());
-        assertEquals("", response.getBody().getMessage());
+        assertEquals("Resource not found.", response.getBody().getMessage());
     }
 
     // ========== CONTENT TYPE TESTS ==========
@@ -384,7 +384,8 @@ class GlobalExceptionHandlerTest {
         // Assert
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals(longMessage, response.getBody().getMessage());
+        assertEquals("Resource not found.", response.getBody().getMessage());
+        assertFalse(response.getBody().getMessage().contains("AAAA"));
     }
 
     /**
@@ -403,7 +404,8 @@ class GlobalExceptionHandlerTest {
         // Assert
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals(messageWithSpecialChars, response.getBody().getMessage());
+        assertEquals("Resource not found.", response.getBody().getMessage());
+        assertFalse(response.getBody().getMessage().contains("test@example.com"));
     }
 
     // ========== SECURITY INTEGRATION TESTS ==========

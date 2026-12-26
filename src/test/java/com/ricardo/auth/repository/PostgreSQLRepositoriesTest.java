@@ -15,9 +15,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
@@ -35,18 +39,28 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Tests for PostgreSQL refresh token repository implementation.
  */
 @SpringBootTest
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
         "ricardo.auth.repository.type=POSTGRESQL",
-        "ricardo.auth.repository.database.url=jdbc:postgresql://localhost:5432/AuthLibraryTest",
-        "ricardo.auth.repository.database.username=postgres",
-        "ricardo.auth.repository.database.password=8080",
         "ricardo.auth.repository.database.driver-class-name=org.postgresql.Driver",
         "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration,org.springframework.boot.autoconfigure.data.jpa.JpaRepositoriesAutoConfiguration"
 })
 @Transactional
 class PostgreSQLRepositoriesTest {
+
+    @Container
+    static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine")
+            .withDatabaseName("AuthLibraryTest")
+            .withUsername("postgres")
+            .withPassword("testpass");
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        registry.add("ricardo.auth.repository.database.url", postgres::getJdbcUrl);
+        registry.add("ricardo.auth.repository.database.username", postgres::getUsername);
+        registry.add("ricardo.auth.repository.database.password", postgres::getPassword);
+    }
 
     /**
      * The constant postgres.

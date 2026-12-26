@@ -10,7 +10,12 @@ import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,15 +28,27 @@ import static org.junit.jupiter.api.Assertions.*;
  * The type Redis token block list test.
  */
 @SpringBootTest
+@Testcontainers(disabledWithoutDocker = true)
 @TestPropertySource(properties = {
         "ricardo.auth.rate-limiter.type=redis",
         "ricardo.auth.token-blocklist.type=redis",
         "ricardo.auth.token-blocklist.enabled=true",
-        "ricardo.auth.jwt.access-token-expiration=1000",
-        "ricardo.auth.jwt.secret=jrQBZmSULrzxVbDCxZk1BOqp3dOo95fp+ZA422w1GXs="
+        "ricardo.auth.jwt.access-token-expiration=1000"
 })
 @ActiveProfiles("test")
 class RedisTokenBlockListTest {
+
+    @Container
+    static final GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine")
+            .withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void configureRedis(DynamicPropertyRegistry registry) {
+        registry.add("ricardo.auth.redis.host", redis::getHost);
+        registry.add("ricardo.auth.redis.port", () -> redis.getMappedPort(6379));
+        registry.add("spring.data.redis.host", redis::getHost);
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
+    }
     private final long ttlMillis = 1000L;
     @Autowired
     private RedisTemplate<String, String> redisTemplate;

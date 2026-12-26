@@ -156,10 +156,14 @@ class RoleServiceImplTest {
     @Test
     @WithMockUser(roles = "ADMIN")
     void removeRoleFromUser_WithValidParameters_ShouldRemoveRole() {
-        // Given
+        // Given - Create a second admin so removing ADMIN from target user does not violate last-admin protection
+        User secondAdmin = createUser(2);
+        secondAdmin.addRole(AppRole.ADMIN);
+        userRepository.saveUser(secondAdmin);
+
         User user = createUser(1);
-        AppRole moderatorRole = AppRole.ADMIN;
-        user.addRole(moderatorRole);
+        AppRole targetRole = AppRole.ADMIN;
+        user.addRole(targetRole);
         userRepository.saveUser(user);
 
         String roleName = "ADMIN";
@@ -170,7 +174,7 @@ class RoleServiceImplTest {
 
         // Then
         User updatedUser = userService.getUserById(user.getId());
-        assertThat(updatedUser.getRoles()).doesNotContain(moderatorRole);
+        assertThat(updatedUser.getRoles()).doesNotContain(targetRole);
     }
 
     /**

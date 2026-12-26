@@ -7,17 +7,21 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Optional;
 
 /**
- * The type Rate limiter filter.
+ * Servlet filter enforcing request rate limits keyed by authenticated principal ({@code user:<name>})
+ * or resolved client IP ({@code ip:<addr>}) to avoid key namespace collisions.
  */
 public class RateLimiterFilter extends OncePerRequestFilter {
+    private static final String USER_KEY_PREFIX = "user:";
+    private static final String IP_KEY_PREFIX = "ip:";
+
     private final RateLimiter rateLimiter;
     private final IpResolver ipResolver;
 
@@ -25,21 +29,13 @@ public class RateLimiterFilter extends OncePerRequestFilter {
      * Instantiates a new Rate limiter filter.
      *
      * @param rateLimiter the rate limiter
+     * @param ipResolver  the ip resolver
      */
     public RateLimiterFilter(RateLimiter rateLimiter, IpResolver ipResolver) {
         this.rateLimiter = rateLimiter;
         this.ipResolver = ipResolver;
     }
 
-    /**
-     * Do filter internal.
-     *
-     * @param request     the request
-     * @param response    the response
-     * @param filterChain the filter chain
-     * @throws ServletException the servlet exception
-     * @throws IOException      the io exception
-     */
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -62,8 +58,15 @@ public class RateLimiterFilter extends OncePerRequestFilter {
     }
 
     private String getClientIdentifier(HttpServletRequest request) {
-        return Optional.ofNullable(SecurityContextHolder.getContext().getAuthentication())
-                .map(Authentication::getName)
-                .orElseGet(() -> ipResolver.resolveIp(request));
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null
+                && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken)
+                && authentication.getName() != null
+                && !authentication.getName().isBlank()) {
+            return USER_KEY_PREFIX + authentication.getName();
+        }
+        String ip = ipResolver.resolveIp(request);
+        return IP_KEY_PREFIX + (ip != null && !ip.isBlank() ? ip : "unknown");
     }
 }

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -14,12 +15,12 @@ import static org.junit.jupiter.api.Assertions.*;
  * The type In memory rate limiter test.
  */
 @SpringBootTest
+@ActiveProfiles("test")
 @TestPropertySource(properties = {
         "ricardo.auth.rate-limiter.type=memory",
         "ricardo.auth.rate-limiter.max-requests=2",
-        "ricardo.auth.rate-limiter.time-window-ms=2000",
-        "ricardo.auth.rate-limiter.enabled=true",
-        "ricardo.auth.jwt.secret=jrQBZmSULrzxVbDCxZk1BOqp3dOo95fp+ZA422w1GXs="
+        "ricardo.auth.rate-limiter.time-window-ms=1000",
+        "ricardo.auth.rate-limiter.enabled=true"
 })
 class InMemoryRateLimiterTest {
     @Autowired
@@ -119,6 +120,7 @@ class InMemoryRateLimiterTest {
         testProperties.getRateLimiter().setMaxRequests(0);
         testProperties.getRateLimiter().setTimeWindowMs(2000L);
         testProperties.getRateLimiter().setEnabled(true);
+        assertThrows(IllegalArgumentException.class, () -> new InMemoryRateLimiter(testProperties));
     }
 
     /**

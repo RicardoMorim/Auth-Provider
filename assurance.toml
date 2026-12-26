@@ -1,0 +1,277 @@
+# Security invariants for this project. Defined outside the agent loop:
+# protected CI loads this file from the base branch and Gate 00 rejects any PR that edits it.
+version = 2
+profile = "spring-boot"
+
+[scan]
+exclude = ["dist/**", "build/**", "out/**", "target/**", "coverage/**", "tests/**", "test/**", "e2e/**", "src/test/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/build/**", ".gradle/**", ".mvn/**"]
+# The only files allowed to touch banned sinks. Keep them tiny and protected.
+trusted_boundary = ["src/main/java/**/security/**"]
+
+[secrets]
+# Every other file is scanned for committed credentials (tests and configs too). Only generated output
+# may be excluded; a known fake key in a fixture gets a reviewed exemption instead.
+exclude = ["dist/**", "build/**", "out/**", "target/**", "coverage/**", "**/build/**"]
+
+[integrity]
+# Files or JSON keys (file#key.sub) the agent must not change. Checked before any project code runs.
+protect = ["assurance.toml", ".assurance/**", ".github/workflows/**", ".agents/rules/**", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", "pom.xml@agentic-assurance", ".mvn/wrapper/maven-wrapper.properties", "config/spotbugs/**", "src/main/java/**/security/**", "src/test/java/**/security/**"]
+
+[gates]
+# Compile/commit-time verdicts. An empty command is a failed gate.
+spotbugs = ["./mvnw", "-B", "compile", "spotbugs:spotbugs"]
+spotbugs_report = ["{python}", ".assurance/verify.py", "evidence", "spotbugs-report", "--project", "."]
+
+[limits]
+# Seconds per command; cold Gradle builds and emulator runs are slow.
+command_timeout = 1800
+
+[runtime]
+# Gate 03: the API is started on loopback; every answer must carry nosniff, CORP and framing protection,
+# and Fetch Metadata must refuse cross-site subresource requests.
+start = ["./mvnw", "-B", "spring-boot:run", "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=3100"]
+url = "http://127.0.0.1:3100"
+kind = "api"
+paths = ["/"]
+isolated_paths = ["/"]
+discovery = "none"
+app_ref = ""
+route_examples = {}
+error_probes = []
+# Optional, reviewed: state-changing endpoints that must answer 403 to a cross-site request, e.g.
+# xsrf_probes = [{ path = "/notes", method = "POST" }]
+# Optional, reviewed object-level authorization (BOLA/IDOR): `owner` reads the concrete resource at `path`; `other` and an
+# anonymous caller must get 401, 403 or 404. `identities` names the ASSURANCE_IDENTITY_* variables that hold each test
+# user's Authorization header value (throwaway users of the instance under test; the policy never holds a credential), e.g.
+# identities = { alice = "ASSURANCE_IDENTITY_ALICE", bob = "ASSURANCE_IDENTITY_BOB" }
+# ownership_probes = [{ path = "/notes/1", owner = "alice", other = "bob" }]
+# Optional, reviewed extension probes (Gate 03, GET unless a flow writes on a disposable runtime), e.g.
+# semantic_probes = [{ name = "note", path = "/notes/1", identity = "alice", assertions = [{ field = "title", op = "eq", value = "x" }] }]
+# reachability_probes = [{ name = "notes", path = "/notes", expect = "reachable" }]
+# contamination_probes = [{ name = "users", path = "/api/users", absent_contains = ["demo-user"] }]
+# isolation_probes = [{ name = "ctx", path = "/notes/1", sequence = ["alice", "bob", "alice"], markers = { alice = "a-marker", bob = "b-marker" } }]
+# counterfactual_probes = [{ name = "price", baseline_path = "/price?qty=2", variant_path = "/price?qty=3", field = "total", op = "gt" }]
+# flow_probes = [{ name = "roundtrip", steps = [{ method = "POST", path = "/notes", body = "{}", capture = "id", capture_field = "id" }, { method = "GET", path = "/notes/{id}", contains = ["{id}"] }] }]
+ready_timeout = 300
+
+[runtime.env]
+NODE_ENV = "production"
+
+[quality]
+# Opt-in code quality gates (Gate 01), judged by each tool's report. Their configuration and pinned
+# tools are added to the protected entries automatically. Available for this profile:
+#   java: Java (PMD), with or without Spring Boot, Gradle or Maven, Android included
+#   kotlin: Kotlin (detekt), with or without Spring Boot, Gradle or Maven, Android included
+stacks = []
+
+# Clean architecture (Gate 01): layers from the innermost outwards. A file may import its own layer
+# and inner layers only; `forbid` keeps frameworks out of the core. Every source must be in exactly one layer.
+# [architecture]
+# layers = ["domain", "application", "adapters", "infrastructure"]
+#
+# [architecture.paths]
+# domain = ["src/main/**/domain/**"]
+# application = ["src/main/**/application/**"]
+# adapters = ["src/main/**/adapters/**", "src/main/**/security/**"]
+# infrastructure = ["src/main/**/infrastructure/**", "src/main/**/*Application.*"]
+#
+# [architecture.forbid]
+# domain = ["org.springframework", "jakarta.persistence", "jakarta.servlet", "android"]
+# application = ["org.springframework", "jakarta.persistence", "jakarta.servlet", "android"]
+
+# Test tiers (Gate 02): each command writes a fresh JUnit report to {junit}; an empty command fails.
+# Coverage is read from the report the coverage tier writes to {coverage} (or into {coverage_dir}):
+# every `include` source must be in it, and the lines this change touched must be covered (TDD evidence).
+# [tests]
+# tiers = ["unit", "integration", "e2e"]
+#
+# [tests.unit]
+# # e.g. ["./gradlew", "test", "jacocoTestReport", "-PjunitXml={junit}", "-PjacocoXml={coverage}"]
+# command = []
+# min_cases = 1
+#
+# [tests.integration]
+# # e.g. ["./gradlew", "integrationTest", "-PjunitXml={junit}"]
+# command = []
+# min_cases = 1
+#
+# [tests.e2e]
+# # e.g. ["./gradlew", "e2eTest", "-PjunitXml={junit}"]
+# command = []
+# min_cases = 1
+#
+# [tests.coverage]
+# tier = "unit"
+# format = "jacoco"
+# include = ["src/main/**"]
+# exclude = []
+# min_lines = 80
+# min_changed_lines = 90
+
+[evidence]
+# Focused executable tests per OWASP category. Each must fail when its assertion breaks.
+# A01: Object/role authorization, tenant isolation and deny-by-default tests
+A01 = ["{python}", ".assurance/verify.py", "evidence", "spring-access-control", "--project", "."]
+# A02: Production headers, CORS, debug and deployment configuration tests
+A02 = ["{python}", ".assurance/verify.py", "evidence", "spring-headers", "--project", "."]
+# A03: Locked dependencies, artifact provenance and workflow review
+A03 = ["{python}", ".assurance/verify.py", "evidence", "jvm-dependencies", "--project", "."]
+# A04: Approved primitives, key management and transport tests
+A04 = []
+# A05: Context-aware XSS, SQL/command injection and browser payload tests
+A05 = []
+# A06: Abuse cases, rate limits and invariant tests
+A06 = []
+# A07: Login, session lifecycle, MFA and token tests
+A07 = []
+# A08: Deserialization, signed update and state integrity tests
+A08 = []
+# A09: Audit event, redaction and alert delivery tests
+A09 = []
+# A10: Error handling, transaction rollback and fail-closed tests
+A10 = []
+
+[evidence_contracts]
+# New policies require a reviewed contract for custom Gate 02 commands.
+require = true
+
+[judge]
+# Seam patrol: model review of changed files. Advisory by default; findings are candidates, never proof.
+# Providers: openai, anthropic, google, openrouter, nvidia. `chain` reviews every change, in order: a judge that fails
+# (quota, outage, invalid output) is skipped for the rest of the review and the next one takes over.
+# Entries are "provider" (uses <provider>_model) or "provider:model-id". `shadow` providers also review
+# a sampled shadow_percent of PRs, for comparison. A provider in neither list is off and needs no key.
+# mode = "off" turns the whole review off.
+mode = "advisory"
+chain = ["nvidia", "openrouter:qwen/qwen3.8-27b:free", "openrouter:nvidia/nemotron-3-super-120b-a12b:free", "google"]
+shadow = []
+shadow_percent = 10
+openai_model = ""
+anthropic_model = ""
+google_model = "gemini-3.8-flash"
+openrouter_model = ""
+nvidia_model = "nvidia/nemotron-3-ultra-550b-a55b"
+# NVIDIA NIM: the hosted API, or a self-hosted NIM (https, or http on loopback only).
+nvidia_base_url = "https://integrate.api.nvidia.com/v1"
+# "deny" routes only to OpenRouter endpoints that do not collect prompts. Some free endpoints may
+# need "allow", which lets that provider keep the reviewed source; the chain skips them otherwise.
+openrouter_data_collection = "deny"
+# Opt-in: candidates may carry one safe replayable request (docs/CI_AND_TRUST.md). It adds nullable unions to the
+# schema, so turn it on only after every judge in the chain accepted it against its live API.
+probes = false
+
+[ui_quality]
+# Gate 04: UI Quality - design tokens, WCAG 2.2 AA, component patterns, responsive, motion
+# enabled = true
+profile = "strict"  # "baseline" | "strict"
+
+# [ui_quality.tokens]
+# require_three_layer = true
+# ban_hardcoded_values = true
+# token_files = ["src/design-tokens/**/*.json", "tokens/**/*.json"]
+# required_primitive_categories = ["color", "space", "radius", "font", "font-size", "font-weight", "line-height", "shadow", "duration", "easing", "z-index", "breakpoint"]
+# required_semantic_categories = ["color", "space", "radius", "shadow", "transition"]
+
+# [ui_quality.accessibility]
+# wcag_level = "AA"
+# contrast_minimum = 4.5
+# contrast_large_text = 3.0
+# non_text_contrast = 3.0
+# touch_target_min = 24
+# focus_visible_required = true
+# prefers_reduced_motion_required = true
+
+# [ui_quality.components]
+# max_props = 7
+# require_compound_pattern_for = ["Tabs", "Select", "Combobox", "Menu", "Dialog", "Accordion", "Disclosure", "Popover", "Tooltip"]
+# require_slots_pattern_for = ["Card", "Modal", "Drawer", "PageSection", "Layout", "Header", "Footer", "Sidebar", "Hero", "FeatureGrid"]
+# ban_boolean_explosion = true
+# max_boolean_props = 3
+
+# [ui_quality.responsive]
+# mobile_first_required = true
+# require_clamp_typography = true
+# require_container_queries = true
+# fluid_spacing_required = true
+
+# [ui_quality.motion]
+# micro_interaction_max_ms = 500
+# transition_max_ms = 300
+# animation_max_ms = 5000
+# require_pause_control_for_autoplay_ms = 5000
+
+# [ui_quality.visual_hierarchy]
+# enforce_heading_hierarchy = true
+# spacing_base_unit = 8
+# semantic_color_required = true
+
+# [ui_quality.runtime]
+# probe_checks = ["focus-visible-on-interactive", "touch-target-size", "heading-hierarchy", "landmark-structure", "color-contrast", "prefers-reduced-motion-media-query", "skip-link-present", "focus-trap-on-modal", "focus-restoration", "live-regions-on-dynamic-content", "no-flash-above-threshold", "horizontal-scroll-at-200-percent"]
+
+# [ui_quality.skills]
+# generate_skills = ["design-token-usage", "accessible-component-patterns", "compound-component-pattern", "fluid-responsive-design", "motion-accessibility", "visual-hierarchy-tokens", "form-accessibility-patterns", "modal-dialog-accessibility"]
+
+# [guardrails]
+# LLM guardrails for agent inputs and outputs (deterministic, model-free)
+# enabled = true
+
+# [guardrails.injection_detection]
+# injections = ["code", "sqli", "template", "xss"]  # enabled injection types
+# action = "reject"  # "reject" or "omit"
+# yara_path = ".assurance/yara_rules"  # optional custom YARA rules directory
+# yara_rules = { custom_rule = "rule custom { strings: $a = \"pattern\" condition: $a }" }
+
+# [guardrails.context_bloat_detection]
+# max_chars = 5000      # maximum input size
+# min_chars = 50        # minimum size for entropy/repetition checks
+# min_entropy = 3.5     # Shannon entropy floor (bits/char)
+# max_repetition_ratio = 0.4  # repeated n-gram ratio ceiling
+# ngram_size = 3        # n-gram size for repetition detection
+# max_run_ratio = 0.1   # longest single-character run ratio ceiling
+# action = "reject"     # "reject", "truncate", or "warn"
+
+# [mcp_security]
+# MCP server security validation (deterministic, model-free)
+# allowlist = []  # list of allowed MCP server names; empty = all allowed (not recommended)
+# block_auto_approve_all = true  # reject autoApprove: ["*"] or ["all"]
+# require_scoped_credentials = true  # require MCP_*/ASSURANCE_* prefixed env vars for credentials
+# allowed_commands = []  # allowed commands for MCP servers; empty = use forbidden list only
+# forbidden_commands = ["bash", "sh", "cmd", "powershell", "python", "node", "npx", "npm", "yarn", "pnpm"]
+# max_tools_per_server = 50  # limit tools per server
+# allowed_env_prefixes = ["MCP_", "ASSURANCE_"]  # allowed prefixes for credential env vars
+
+# [supply_chain]
+# Supply chain attestation (SBOM + SLSA provenance)
+# [supply_chain.sbom]
+# format = "cyclonedx"  # or "spdx"
+# output_file = ".assurance/sbom.json"
+# include_dev = false  # include dev dependencies in SBOM
+# [supply_chain.slsa]
+# required_level = 2  # SLSA level 1-4
+# provenance_file = ".assurance/provenance.intoto.jsonl"
+# builder_id = ""  # expected builder identity (optional)
+# verify_dependencies = true  # run vulnerability scan on dependencies
+# fail_on_vulnerability = true  # fail gate on high/critical vulns
+# allowed_vulnerabilities = []  # reviewed CVE exceptions (CVE IDs)
+
+# [runtime_monitoring]
+# Post-deploy runtime monitoring (Gate 04 extension)
+# enabled = true
+# anomaly_detection = true
+# metrics = ["error_rates", "latency", "auth_failures", "cpu", "memory"]
+# error_rate_threshold = 0.05  # 5% error rate
+# latency_p99_threshold_ms = 1000  # 1 second
+# auth_failure_threshold = 100  # per minute
+# check_interval_seconds = 60
+# monitoring_duration_seconds = 300  # 5 minutes
+# alert_webhook = ""  # webhook URL for alerts
+# alert_on_anomaly = true
+# baseline_file = ".assurance/baseline_metrics.json"
+
+# Reviewed exemptions only. They take effect in protected CI once merged to the base branch.
+# [[exemptions]]
+# rule = "XSS.HTML_SINK"
+# path = "src/legacy/widget.ts"
+# line_sha256 = "<sha256 of the stripped source line, printed in the finding>"
+# reviewer = "security-reviewer@example.com"
+# reason = "Static trusted template, tracked in SEC-123"

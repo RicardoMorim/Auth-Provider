@@ -4,13 +4,13 @@ This guide covers security best practices and considerations when using the Rica
 
 ---
 
-> **Major Security Enhancements in v4.0.0:**
-> - **Cookie-Only Authentication:** Exclusive use of secure HTTP-only cookies for maximum XSS protection
-> - **Enhanced CORS:** Comprehensive CORS configuration with credentials support
-> - **Password Reset System:** OWASP-compliant password reset with email integration
-> - **Domain Events:** Complete audit trail with event publishing for security monitoring
-> - **Advanced Security:** Enhanced input validation, sanitization, and security headers
-> - **OpenAPI Documentation:** Complete Swagger integration with security schemes
+> **Security Architecture in v5.x (Java 21+, Spring Boot 3.5+):**
+> - **RS256 Asymmetric JWT & JWKS:** RSA signing/verification via `RsaKeyProvider` (including `PemRsaKeyProvider` and public-key-only verifier mode)
+> - **Cookie-Only Authentication:** Secure HTTP-only cookies (`access_token` path `/`, `refresh_token` path `/api/auth`) with CSRF protection
+> - **Hardened CORS & Security Headers:** Wildcard-origin + credentials fails fast; CSP includes `frame-ancestors 'none'; base-uri 'none'`
+> - **Refresh Token Rotation & Reuse Detection:** SHA-256 hashed tokens with atomic rotation and reuse-triggered session revocation
+> - **Login Lockout, Rate Limiting & Opt-In Caching:** Pluggable `LoginLockoutService`, `RateLimiter`, `TokenBlocklist`, and opt-in safe Redis caching (`ricardo.auth.cache.enabled=false`)
+> - **Password Reset & Domain Events:** Time-limited, single-use hashed tokens, HTTPS enforcement, and audit events
 
 ## Security Overview
 
@@ -29,71 +29,42 @@ The Ricardo Auth Starter implements comprehensive security mechanisms:
 - **Token Blocklist**: Instant token revocation capabilities
 - **HTTPS Enforcement**: Automatic HTTPS redirection in production
 
-## Want to make the value of a property not exposed in the properties?
+## Externalizing Secrets (Environment Variables)
 
-### Option 1: Create a environment variable
+Never commit private keys, database passwords, or SMTP credentials to `application.yml`. Inject them through environment variables or a secret manager:
 
-1. Open the terminal
-2. Set the variable
-    - On Linux/macOS:
-      ```bash
-      export RICARDO_AUTH_POSTGRESQL_PASS=your_secure_password
-      ```
-    - On Windows:
-      ```cmd
-      set RICARDO_AUTH_POSTGRESQL_PASS=your_secure_password
-      ```
-3. Reference it in your application.yml:
-
-```yml
-auth:
-  password:
-    password: ${POSTGRE_SQL_PASS}
+```bash
+export AUTH_JWT_PRIVATE_PEM="$(cat private.pem)"
+export AUTH_JWT_PUBLIC_PEM="$(cat public.pem)"
+export DB_PASSWORD="your_secure_db_password"
+export MAIL_USERNAME="your_smtp_username"
+export MAIL_PASSWORD="your_smtp_password"
 ```
 
-### Option 2: Use Dotenv
+Reference them in `application.yml`:
 
-1. Create a `.env` file in your project root
-2. Add your sensitive properties:
-   ```
-   RICARDO_AUTH_POSTGRESQL_PASS=your_secure_password
-   ```
-3. Load the `.env` file in a bean that starts before the other beans:
-   ```java
-   @Configuration
+```yaml
+spring:
+  datasource:
+    password: ${DB_PASSWORD}
+  mail:
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
 
-public class EarlyPropertyInjectionConfig {
-
-      @Bean
-      public static BeanFactoryPostProcessor injectPostgreSqlPassword() {
-          return beanFactory -> {
-              // Get the AuthProperties bean definition
-              var beanDefinition = beanFactory.getBeanDefinition("authProperties");
-
-              // Add a custom initializer to inject the password
-              beanDefinition.setInstanceSupplier(() -> {
-                  AuthProperties props = new AuthProperties();
-
-                  // Inject the password from environment variable
-                  String envPassword = System.getenv("POSTGRE_SQL_PASS");
-                  if (envPassword != null) {
-                      props.getPassword().setPassword(envPassword);
-                  }
-
-                  return props;
-              });
-          };
-      }
-
-}
-
+ricardo:
+  auth:
+    jwt:
+      rsa:
+        private-key-pem: ${AUTH_JWT_PRIVATE_PEM:}
+        public-key-pem: ${AUTH_JWT_PUBLIC_PEM:}
+        key-id: "auth-key-1"
 ```
 
 ## Cookie-Based Authentication Security
 
 ### Overview
 
-Starting with v4.0.0, the Ricardo Auth Starter exclusively uses secure HTTP-only cookies for authentication, providing maximum protection against XSS attacks and improving overall security posture.
+Starting with v2.0.0 (and hardened in v5.x), the Ricardo Auth Starter uses secure HTTP-only cookies for authentication, providing strong protection against XSS token theft.
 
 ### Cookie Security Features
 
@@ -118,7 +89,7 @@ ricardo:
         secure: true
         http-only: true
         same-site: Strict
-        path: /api/auth/refresh  # Scope to refresh endpoint only
+        path: /api/auth          # Scoped to auth endpoints (/refresh and /logout)
         domain: ""               # Optional. When unset, cookie is host-only
         max-age: 604800     # 7 days
 ```
@@ -209,50 +180,28 @@ The endpoint `/api/auth/.well-known/jwks.json` is intentionally public so extern
 - **Environment isolation**: Use different key pairs per environment
 - **Stable distribution**: Share the same key pair across all app instances in the same environment
 
-#### Generating Secure Key Pairs
+#### Generating Secure RSA Key Pairs (RS256)
 
-**OpenSSL (Recommended):**
+**OpenSSL (Recommended — 2048-bit or 4096-bit PKCS#8):**
 
 ```bash
-openssl rand -base64 32
+# Generate private key
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out private.pem
+
+# Extract public key (for JWKS / verifier-only microservices)
+openssl rsa -pubout -in private.pem -out public.pem
 ```
 
-**Node.js:**
-
-```javascript
-require('crypto').randomBytes(32).toString('base64')
-```
-
-**Python:**
-
-```python
-import secrets, base64
-base64.b64encode(secrets.token_bytes(32)).decode()
-```
-
-**Java:**
-
-```java
-import java.security.SecureRandom;
-import java.util.Base64;
-
-SecureRandom random = new SecureRandom();
-byte[] bytes = new byte[32];
-random.
-
-nextBytes(bytes);
-
-String secret = Base64.getEncoder().encodeToString(bytes);
-```
+Configure via `ricardo.auth.jwt.rsa.{private-key-pem,public-key-pem,key-id}` (or register a custom `@Bean RsaKeyProvider`). Downstream services that only verify tokens should supply **only** `public-key-pem` (public-key-only verifier mode) and never hold the signing private key.
 
 #### Key Rotation
 
-Rotate your JWT signing keys regularly:
+Rotate your RSA signing keys on a regular schedule:
 
-1. **Generate a new secret**
-2. **Update configuration** with the new secret
-3. **Deploy the update**
-4. **All existing tokens will be invalidated** (users need to re-login)
+1. **Generate a new RSA key pair** with a new `kid` (e.g., `auth-key-2`).
+2. **Publish both public keys** via `RsaKeyProvider.getVerificationKeys()` so in-flight tokens signed by the previous key remain valid during the grace window.
+3. **Switch signing** to the new private key + `kid`.
+4. **Retire the old public key** after the access-token TTL has elapsed.
 
 ### Token Expiration
 
@@ -268,7 +217,8 @@ Configure appropriate token expiration based on your security requirements:
 ricardo:
   auth:
     jwt:
-      expiration: 3600000  # 1 hour for high security
+      access-token-expiration: 900000      # 15 minutes
+      refresh-token-expiration: 604800000  # 7 days
 ```
 
 ### Token Storage (Client-Side)
@@ -457,13 +407,17 @@ ricardo:
   auth:
     password-reset:
       enabled: true
-      token-expiration: 3600000    # 1 hour (recommended)
-      max-attempts: 3              # Per user per time window
-      cleanup-interval: 3600000    # Clean expired tokens hourly
+      token-expiry-hours: 1        # Validated range: 1..24
+      token-length: 32             # Validated minimum: 32
+      max-attempts: 3              # Per email per time window
+      time-window-ms: 3600000      # 1 hour
+      enable-cleanup: true
+      cleanup-interval-hours: 24
+      require-https: true
+      base-url: "https://yourdomain.com"
     email:
-      enabled: true
-      from: "noreply@yourdomain.com"
-      reset-url-template: "https://yourdomain.com/reset-password?token={token}"
+      from-address: "noreply@yourdomain.com"
+      from-name: "Your App"
 ```
 
 ### Security Best Practices
@@ -500,7 +454,7 @@ ricardo:
 ```javascript
 // 1. Request password reset
 const requestReset = async (email) => {
-  const response = await fetch('/api/auth/password-reset/request', {
+  const response = await fetch('/api/auth/reset-request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
@@ -508,22 +462,21 @@ const requestReset = async (email) => {
   });
   
   if (response.ok) {
-    // Show success message (don't reveal if email exists)
-    showMessage('If the email exists, a reset link has been sent.');
+    // Show generic message (don't reveal if email exists)
+    showMessage('If an account with that email exists, you will receive password reset instructions.');
   }
 };
 
-// 2. Confirm password reset
-const confirmReset = async (token, newPassword) => {
-  const response = await fetch('/api/auth/password-reset/confirm', {
+// 2. Complete password reset
+const confirmReset = async (token, password, confirmPassword) => {
+  const response = await fetch(`/api/auth/reset/${encodeURIComponent(token)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, newPassword }),
+    body: JSON.stringify({ password, confirmPassword }),
     credentials: 'include'
   });
   
   if (response.ok) {
-    // Redirect to login
     window.location.href = '/login';
   }
 };
@@ -708,11 +661,11 @@ server {
 
 ## CORS Configuration
 
-Configure CORS properly to prevent unauthorized cross-origin requests:
+Configure CORS properly to prevent unauthorized cross-origin requests (wildcard origins like `*` with `allow-credentials: true` fail fast at startup unless `allow-unsafe-wildcard-credentials: true` is explicitly set):
 
 ```yaml
-spring:
-  web:
+ricardo:
+  auth:
     cors:
       allowed-origins:
         - "https://yourdomain.com"
@@ -725,8 +678,9 @@ spring:
         - "OPTIONS"
       allowed-headers:
         - "Content-Type"
-        - "X-Requested-With"
+        - "X-XSRF-TOKEN"
       allow-credentials: true
+      allow-unsafe-wildcard-credentials: false
       max-age: 3600
 ```
 
@@ -736,6 +690,7 @@ spring:
 - Only include necessary HTTP methods
 - Be specific about allowed headers
 - Use `allow-credentials: true` only when necessary
+- **Cross-site SPA + Fetch Metadata / CORP**: By default, `ricardo.auth.security-headers.fetch-metadata-enabled=true` and `ricardo.auth.security-headers.corp.policy=SAME_ORIGIN` block `Sec-Fetch-Site: cross-site` non-navigation requests with `403` and isolate cross-origin resources. If your SPA runs on a different site from the API with explicit `ricardo.auth.cors.allowed-origins`, set `ricardo.auth.security-headers.fetch-metadata-enabled=false` and `ricardo.auth.security-headers.corp.policy=CROSS_ORIGIN`.
 
 ## Input Validation
 
@@ -963,10 +918,12 @@ CSRF protection is enabled by default and automatically configured:
 #### Require CSRF Protection
 
 - `POST /api/auth/refresh` - Token refresh
+- `POST /api/auth/logout` - User logout
 - `POST /api/auth/revoke` - Token revocation (ADMIN)
-- `PUT /api/users/update/{id}` - User updates
-- `DELETE /api/users/delete/{id}` - User deletion
-- All other authenticated endpoints
+- `PUT /api/users/update/{username}` - User updates
+- `DELETE /api/users/delete/{username}` - User deletion
+- `POST /api/users/{username}/roles`, `DELETE /api/users/{username}/roles`, `PUT /api/users/{username}/roles/bulk` - Role management (ADMIN)
+- All other authenticated state-changing endpoints
 
 ### Frontend Integration
 

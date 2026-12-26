@@ -17,7 +17,7 @@ This guide explains how cookies are configured, managed, and secured.
 ### Refresh Token Cookie
 
 - **Name**: `refresh_token`
-- **Path**: `/api/auth/refresh` (restricted to refresh endpoint only)
+- **Path**: `/api/auth` (restricted to auth endpoints so both `/api/auth/refresh` and `/api/auth/logout` receive it)
 - **Expiration**: Matches JWT refresh token expiration (default: 7 days)
 - **Security**: `httpOnly=true`, `secure=true`, `sameSite=Strict`
 
@@ -81,7 +81,7 @@ ricardo:
         secure: true
         http-only: true
         same-site: Strict
-        path: /api/auth/refresh  # Restricted path
+        path: /api/auth  # Restricted to /api/auth/* (covers refresh & logout)
     redirect-https: true  # Enforce HTTPS in production
 ```
 
@@ -134,7 +134,7 @@ Content-Type: application/json
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: access_token=eyJ...; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=900
-Set-Cookie: refresh_token=eyJ...; HttpOnly; Secure; SameSite=Strict; Path=/api/auth/refresh; Max-Age=604800
+Set-Cookie: refresh_token=eyJ...; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=604800
 ```
 
 ### 2. Authenticated Requests
@@ -158,7 +158,7 @@ Cookie: refresh_token=eyJ...
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: access_token=newToken...; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=900
-Set-Cookie: refresh_token=newRefreshToken...; HttpOnly; Secure; SameSite=Strict; Path=/api/auth/refresh; Max-Age=604800
+Set-Cookie: refresh_token=newRefreshToken...; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=604800
 ```
 
 ### 4. Logout
@@ -173,7 +173,7 @@ Cookie: access_token=eyJ...; refresh_token=eyJ...
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: access_token=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0
-Set-Cookie: refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth/refresh; Max-Age=0
+Set-Cookie: refresh_token=; HttpOnly; Secure; SameSite=Strict; Path=/api/auth; Max-Age=0
 ```
 
 ## 🌐 Frontend Integration
@@ -261,31 +261,7 @@ The system includes automatic cookie security validation:
 
 ### JwtAuthFilter Validation
 
-```java
-private boolean validateCookieSecurity(HttpServletRequest request) {
-    // Validate HTTPS when secure=true
-    if (cookieConfig.isSecure() && !request.isSecure()) {
-        // Check for reverse proxy headers
-        String forwardedProto = request.getHeader("X-Forwarded-Proto");
-        if (!"https".equalsIgnoreCase(forwardedProto)) {
-            logger.warn("Secure cookie on non-HTTPS connection");
-            return false;
-        }
-    }
-    return true;
-}
-```
-
-### Path Validation
-
-```java
-// Validate cookie path restrictions
-String expectedPath = cookieConfig.getPath();
-String requestPath = request.getRequestURI();
-if (!requestPath.startsWith(expectedPath)) {
-    logger.warn("Cookie path mismatch");
-}
-```
+When `ricardo.auth.cookies.access.secure=true`, `JwtAuthFilter` verifies `request.isSecure()` (configure Spring Boot's `server.forward-headers-strategy=framework` when behind a trusted reverse proxy so `X-Forwarded-Proto` is only honored from trusted proxies, never spoofed directly by clients) and validates that the request path matches the configured cookie path segment boundary.
 
 ## 🔧 Troubleshooting
 
@@ -306,12 +282,12 @@ if (!requestPath.startsWith(expectedPath)) {
 #### CORS Issues
 
 ```yaml
-# Add to your configuration
-spring:
-  web:
+ricardo:
+  auth:
     cors:
-      allowed-origins: "https://yourdomain.com"
-      allowed-credentials: true
+      allowed-origins:
+        - "https://yourdomain.com"
+      allow-credentials: true
 ```
 
 #### Development Setup
@@ -351,5 +327,5 @@ ricardo:
 
 - [Security Guide](security-guide.md)
 - [Swagger API Documentation](swagger-api-documentation.md)
-- [Configuration Guide](configuration/index.md)
-- [Troubleshooting](troubleshooting/authentication.md)
+- [Properties Quick Reference](properties-quick-reference.md)
+- [Getting Started](getting-started.md)

@@ -15,7 +15,7 @@ import java.time.Instant;
  * The type Refresh token cleanup service.
  */
 @Service
-@ConditionalOnProperty(prefix = "ricardo.auth.refresh-tokens", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "ricardo.auth.refresh-tokens", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class RefreshTokenCleanupService {
 
     private static final Logger logger = LoggerFactory.getLogger(RefreshTokenCleanupService.class);

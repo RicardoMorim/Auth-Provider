@@ -434,13 +434,17 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
         // Build sort clause
         String sortClause = buildSortClause(pageable);
 
+        // Paginate users first, then join roles so multi-role users are never split across pages
         String sql = """
-                SELECT u.*, ur.role 
-                FROM users u 
-                LEFT JOIN user_roles ur ON u.id = ur.user_id 
+                SELECT u.*, ur.role
+                FROM (
+                    SELECT u.*
+                    FROM users u
                 """ + sortClause + """
-                LIMIT ? OFFSET ?
-                """;
+                    LIMIT ? OFFSET ?
+                ) u
+                LEFT JOIN user_roles ur ON u.id = ur.user_id
+                """ + sortClause;
 
         List<U> content = findUsersWithRoles(sql, pageSize, offset);
 
@@ -456,25 +460,27 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
 
         // Username filter
         if (username != null && !username.trim().isEmpty()) {
-            if (username.startsWith("contains:")) {
-                String searchTerm = username.substring(9);
-                whereClause.append(" AND u.username LIKE ?");
+            String trimmed = username.trim();
+            if (trimmed.startsWith("contains:")) {
+                String searchTerm = escapeLike(trimmed.substring(9));
+                whereClause.append(" AND LOWER(u.username) LIKE LOWER(?) ESCAPE '\\'");
                 params.add("%" + searchTerm + "%");
             } else {
-                whereClause.append(" AND u.username = ?");
-                params.add(username);
+                whereClause.append(" AND LOWER(u.username) = LOWER(?)");
+                params.add(trimmed);
             }
         }
 
         // Email filter
         if (email != null && !email.trim().isEmpty()) {
-            if (email.startsWith("contains:")) {
-                String searchTerm = email.substring(9);
-                whereClause.append(" AND u.email LIKE ?");
+            String trimmed = email.trim();
+            if (trimmed.startsWith("contains:")) {
+                String searchTerm = escapeLike(trimmed.substring(9));
+                whereClause.append(" AND LOWER(u.email) LIKE LOWER(?) ESCAPE '\\'");
                 params.add("%" + searchTerm + "%");
             } else {
-                whereClause.append(" AND u.email = ?");
-                params.add(email);
+                whereClause.append(" AND LOWER(u.email) = LOWER(?)");
+                params.add(trimmed);
             }
         }
 
@@ -482,8 +488,8 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
         if (roles != null && !roles.isEmpty()) {
             for (String role : roles) {
                 if (role != null && !role.trim().isEmpty()) {
-                    whereClause.append(" AND EXISTS (SELECT 1 FROM user_roles ur2 WHERE ur2.user_id = u.id AND ur2.role = ?)");
-                    params.add(role);
+                    whereClause.append(" AND EXISTS (SELECT 1 FROM user_roles ur2 WHERE ur2.user_id = u.id AND UPPER(ur2.role) = UPPER(?))");
+                    params.add(role.trim());
                 }
             }
         }
@@ -507,14 +513,17 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
         // Build sort clause
         String sortClause = buildSortClause(pageable);
 
-        // Data query
+        // Paginate users first, then join roles so multi-role users are never split across pages
         String sql = """
-                SELECT u.*, ur.role 
-                FROM users u 
-                LEFT JOIN user_roles ur ON u.id = ur.user_id
+                SELECT u.*, ur.role
+                FROM (
+                    SELECT u.*
+                    FROM users u
                 """ + whereClause + sortClause + """
-                LIMIT ? OFFSET ?
-                """;
+                    LIMIT ? OFFSET ?
+                ) u
+                LEFT JOIN user_roles ur ON u.id = ur.user_id
+                """ + sortClause;
 
         params.add(pageable.getPageSize());
         params.add((int) pageable.getOffset());
@@ -526,8 +535,8 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
 
     @Override
     public Page<U> searchByQuery(String query, Pageable pageable) {
-        String whereClause = " WHERE u.username LIKE ? OR u.email LIKE ?";
-        String searchPattern = "%" + query + "%";
+        String whereClause = " WHERE LOWER(u.username) LIKE LOWER(?) ESCAPE '\\' OR LOWER(u.email) LIKE LOWER(?) ESCAPE '\\'";
+        String searchPattern = "%" + escapeLike(query == null ? "" : query.trim()) + "%";
 
         // Count query
         String countSql = "SELECT COUNT(DISTINCT u.id) FROM users u" + whereClause;
@@ -537,19 +546,29 @@ public class UserPostgreSQLRepository<U extends AuthUser<ID, R>, R extends Role,
         // Build sort clause
         String sortClause = buildSortClause(pageable);
 
-        // Data query
+        // Paginate users first, then join roles so multi-role users are never split across pages
         String sql = """
-                SELECT u.*, ur.role 
-                FROM users u 
-                LEFT JOIN user_roles ur ON u.id = ur.user_id
+                SELECT u.*, ur.role
+                FROM (
+                    SELECT u.*
+                    FROM users u
                 """ + whereClause + sortClause + """
-                LIMIT ? OFFSET ?
-                """;
+                    LIMIT ? OFFSET ?
+                ) u
+                LEFT JOIN user_roles ur ON u.id = ur.user_id
+                """ + sortClause;
 
         List<U> content = findUsersWithRoles(sql, searchPattern, searchPattern,
                 pageable.getPageSize(), (int) pageable.getOffset());
 
         return new PageImpl<>(content, pageable, total);
+    }
+
+    private static String escapeLike(String value) {
+        return value
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     private String buildSortClause(Pageable pageable) {

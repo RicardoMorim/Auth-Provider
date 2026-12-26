@@ -103,13 +103,15 @@ public class UserRowMapperImpl implements UserRowMapper<User, AppRole, UUID> {
 
     @Override
     public String mapSortProperty(String property) {
-        // Map property names to database columns
-        return switch (property.toLowerCase()) {
+        if (property == null) {
+            return "id";
+        }
+        // Map allowlisted property names to database columns
+        return switch (property.toLowerCase(java.util.Locale.ROOT)) {
             case "username" -> "username";
             case "email" -> "email";
-            case "createdat" -> "created_at";
-            case "updatedat" -> "updated_at";
-            case "enabled" -> "enabled";
+            case "createdat", "created_at" -> "created_at";
+            case "updatedat", "updated_at" -> "updated_at";
             default -> "id"; // fallback to id
         };
     }

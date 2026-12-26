@@ -18,6 +18,9 @@ public class PasswordResetToken {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @Version
+    private Long version;
+
     @Column(unique = true, nullable = false, length = 1000)
     private String token;
 
@@ -72,6 +75,24 @@ public class PasswordResetToken {
      */
     public void setId(UUID id) {
         this.id = id;
+    }
+
+    /**
+     * Gets version.
+     *
+     * @return the version
+     */
+    public Long getVersion() {
+        return version;
+    }
+
+    /**
+     * Sets version.
+     *
+     * @param version the version
+     */
+    public void setVersion(Long version) {
+        this.version = version;
     }
 
     /**

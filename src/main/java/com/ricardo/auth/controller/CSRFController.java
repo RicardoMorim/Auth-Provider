@@ -1,6 +1,5 @@
 package com.ricardo.auth.controller;
 
-import com.ricardo.auth.helper.LogSanitizer;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -10,28 +9,53 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
-
 /**
- * The type Csrf controller.
+ * Exposes an endpoint for SPA/browser clients to bootstrap the CSRF token using the shared {@link CsrfTokenRepository}.
  */
 @Slf4j
 @RestController
+@ConditionalOnProperty(prefix = "ricardo.auth.security", name = "endpoints-enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "CSRF", description = "CSRF Token generation. Before making any non GET request, get the token and use it in a header called 'X-XSRF-TOKEN'")
 public class CSRFController {
+
+    private final CsrfTokenRepository csrfTokenRepository;
+
+    /**
+     * Default no-arg constructor for standalone unit testing.
+     */
+    public CSRFController() {
+        this(CookieCsrfTokenRepository.withHttpOnlyFalse());
+    }
+
+    /**
+     * Instantiates a CSRFController backed by the configured {@link CsrfTokenRepository}.
+     *
+     * @param csrfTokenRepository the shared CSRF token repository
+     */
+    @Autowired
+    public CSRFController(CsrfTokenRepository csrfTokenRepository) {
+        this.csrfTokenRepository = csrfTokenRepository != null
+                ? csrfTokenRepository
+                : CookieCsrfTokenRepository.withHttpOnlyFalse();
+    }
+
     /**
      * Gets csrf token.
      *
      * @param request  the request
      * @param response the response
-     * @return the csrf token
+     * @return the csrf token metadata
      */
     @Operation(
             summary = "Get CSRF token",
@@ -54,15 +78,14 @@ public class CSRFController {
         CsrfToken csrfToken = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
 
         if (csrfToken == null) {
-            CookieCsrfTokenRepository tokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-            csrfToken = tokenRepository.generateToken(request);
-            tokenRepository.saveToken(csrfToken, request, response);
+            csrfToken = csrfTokenRepository.generateToken(request);
+            csrfTokenRepository.saveToken(csrfToken, request, response);
         }
 
         Map<String, String> tokenInfo = Map.of(
-                "token", LogSanitizer.sanitize(csrfToken.getToken()),
-                "headerName", LogSanitizer.sanitize(csrfToken.getHeaderName()),
-                "parameterName", LogSanitizer.sanitize(csrfToken.getParameterName())
+                "token", csrfToken.getToken(),
+                "headerName", csrfToken.getHeaderName(),
+                "parameterName", csrfToken.getParameterName()
         );
 
         return ResponseEntity.ok(tokenInfo);

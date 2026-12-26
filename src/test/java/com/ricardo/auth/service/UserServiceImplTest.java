@@ -95,7 +95,8 @@ class UserServiceImplTest {
         Exception exception = assertThrows(DuplicateResourceException.class, () -> {
             userService.createUser(duplicateUser);
         });
-        assertEquals("Email already exists: existing@example.com", exception.getMessage());
+        assertEquals("An account with these credentials already exists", exception.getMessage());
+        assertFalse(exception.getMessage().contains("existing@example.com"));
     }
 
     /**

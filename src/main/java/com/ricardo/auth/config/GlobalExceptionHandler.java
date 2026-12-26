@@ -2,10 +2,14 @@ package com.ricardo.auth.config;
 
 import com.ricardo.auth.domain.exceptions.DuplicateResourceException;
 import com.ricardo.auth.domain.exceptions.ResourceNotFoundException;
+import com.ricardo.auth.domain.exceptions.TokenExpiredException;
 import com.ricardo.auth.dto.ErrorResponse;
+import com.ricardo.auth.helper.LogSanitizer;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -43,6 +47,7 @@ public class GlobalExceptionHandler {
 
     /**
      * Handle constraint violation exceptions (e.g., @Email validation on path variables).
+     * Avoids exposing full Java method/parameter paths.
      * Returns 400 Bad Request.
      *
      * @param ex the ex
@@ -51,14 +56,19 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ErrorResponse> handleConstraintViolationException(ConstraintViolationException ex) {
         StringBuilder message = new StringBuilder("Validation failed: ");
-        ex.getConstraintViolations().forEach(violation ->
-                message.append(violation.getPropertyPath()).append(" ").append(violation.getMessage()).append("; ")
-        );
+        ex.getConstraintViolations().forEach(violation -> {
+            String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "";
+            int lastDot = path.lastIndexOf('.');
+            String field = lastDot >= 0 ? path.substring(lastDot + 1) : path;
+            if (!field.isEmpty()) {
+                message.append(field).append(" ");
+            }
+            message.append(violation.getMessage()).append("; ");
+        });
 
         return ResponseEntity.badRequest()
                 .body(new ErrorResponse(message.toString()));
     }
-
 
     /**
      * Handle malformed json response entity.
@@ -73,7 +83,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Handles domain-specific resource not found exceptions.
+     * Handles domain-specific resource not found exceptions without echoing internal/PII details.
      * Returns 404 Not Found.
      *
      * @param ex      the ex
@@ -82,12 +92,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleResourceNotFoundException(ResourceNotFoundException ex, WebRequest request) {
-        ErrorResponse errorResponse = new ErrorResponse(ex.getMessage());
+        logger.debug("Resource not found: {}", LogSanitizer.sanitize(ex.getMessage()));
+        ErrorResponse errorResponse = new ErrorResponse("Resource not found.");
         return new ResponseEntity<>(errorResponse, HttpStatus.NOT_FOUND);
     }
 
     /**
-     * Handles domain-specific duplicate resource exceptions.
+     * Handles domain-specific duplicate resource exceptions without leaking account identifiers.
      * Returns 409 Conflict.
      *
      * @param ex      the ex
@@ -96,12 +107,57 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(DuplicateResourceException.class)
     public ResponseEntity<ErrorResponse> handleDuplicateResourceException(DuplicateResourceException ex, WebRequest request) {
-        ErrorResponse errorResponse = new ErrorResponse(ex.getMessage());
+        logger.debug("Duplicate resource conflict: {}", LogSanitizer.sanitize(ex.getMessage()));
+        ErrorResponse errorResponse = new ErrorResponse("Resource already exists.");
         return new ResponseEntity<>(errorResponse, HttpStatus.CONFLICT);
     }
 
     /**
+     * Handles database unique/foreign-key constraint violations cleanly as 409 Conflict.
+     *
+     * @param ex      the ex
+     * @param request the request
+     * @return the response entity
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorResponse> handleDataIntegrityViolationException(DataIntegrityViolationException ex, WebRequest request) {
+        logger.warn("Data integrity violation: {}", LogSanitizer.sanitize(ex.getMessage()));
+        ErrorResponse errorResponse = new ErrorResponse("Resource conflict.");
+        return new ResponseEntity<>(errorResponse, HttpStatus.CONFLICT);
+    }
+
+    /**
+     * Handles optimistic locking conflicts cleanly as 409 Conflict.
+     *
+     * @param ex      the ex
+     * @param request the request
+     * @return the response entity
+     */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLockingFailureException(OptimisticLockingFailureException ex, WebRequest request) {
+        logger.warn("Optimistic locking conflict: {}", LogSanitizer.sanitize(ex.getMessage()));
+        ErrorResponse errorResponse = new ErrorResponse("Resource was modified concurrently. Please retry.");
+        return new ResponseEntity<>(errorResponse, HttpStatus.CONFLICT);
+    }
+
+    /**
+     * Handles expired token exceptions.
+     * Returns 401 Unauthorized.
+     *
+     * @param ex      the ex
+     * @param request the request
+     * @return the response entity
+     */
+    @ExceptionHandler(TokenExpiredException.class)
+    public ResponseEntity<ErrorResponse> handleTokenExpiredException(TokenExpiredException ex, WebRequest request) {
+        logger.debug("Token expired: {}", LogSanitizer.sanitize(ex.getMessage()));
+        ErrorResponse errorResponse = new ErrorResponse("Authentication failed.");
+        return new ResponseEntity<>(errorResponse, HttpStatus.UNAUTHORIZED);
+    }
+
+    /**
      * Handles validation exceptions from value objects (e.g., invalid email format).
+     * Filters out messages that appear to expose internal Java class/package details.
      * Returns 400 Bad Request.
      *
      * @param ex      the ex
@@ -110,7 +166,11 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex, WebRequest request) {
-        ErrorResponse errorResponse = new ErrorResponse(ex.getMessage());
+        String rawMessage = ex.getMessage();
+        String safeMessage = isSafeClientMessage(rawMessage)
+                ? LogSanitizer.sanitize(rawMessage)
+                : "Invalid request parameter.";
+        ErrorResponse errorResponse = new ErrorResponse(safeMessage);
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
 
@@ -126,7 +186,6 @@ public class GlobalExceptionHandler {
         ErrorResponse errorResponse = new ErrorResponse("Insufficient permissions.");
         return new ResponseEntity<>(errorResponse, HttpStatus.FORBIDDEN);
     }
-
 
     /**
      * Handles access denied exceptions from Spring Security (authorization).
@@ -166,8 +225,26 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGlobalException(Exception ex, WebRequest request) {
+        // Cross-version Spring Data 3 (mapping) / Spring Data 4 (core) compatibility for PropertyReferenceException
+        if (ex != null && "PropertyReferenceException".equals(ex.getClass().getSimpleName())) {
+            logger.debug("Invalid property reference in request: {}", LogSanitizer.sanitize(ex.getMessage()));
+            return ResponseEntity.badRequest()
+                    .body(new ErrorResponse("Invalid sort or filter property."));
+        }
         logger.error("An unexpected error occurred: ", ex);
         ErrorResponse errorResponse = new ErrorResponse("An internal server error occurred. Please try again later.");
         return new ResponseEntity<>(errorResponse, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    private static boolean isSafeClientMessage(String message) {
+        if (message == null || message.isBlank() || message.length() > 200) {
+            return false;
+        }
+        return !message.contains("com.")
+                && !message.contains("org.")
+                && !message.contains("java.")
+                && !message.contains("jakarta.")
+                && !message.contains("SQL")
+                && !message.contains("Exception");
     }
 }

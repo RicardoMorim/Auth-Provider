@@ -215,7 +215,7 @@ class SecurityIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_USER"))
         );
 
-        mockMvc.perform(get("/api/auth/me").with(csrf()).cookie(accessTokenCookie))
+        mockMvc.perform(get("/api/auth/me").cookie(new Cookie("access_token", token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value("test@example.com"))
                 .andExpect(jsonPath("$.roles").isArray());
@@ -280,8 +280,7 @@ class SecurityIntegrationTest {
      * @throws Exception the exception
      */
     @Test
-    @WithMockUser(roles = "USER")
-    void shouldNotAllowAccessToDeleteForAdmin() throws Exception {
+    void shouldNotAllowAccessToDeleteForRegularUser() throws Exception {
         CreateUserRequestDTO createRequest = new CreateUserRequestDTO(
                 "testusera", "testusera@gmail.com", "Password@123"
         );
@@ -291,16 +290,13 @@ class SecurityIntegrationTest {
                         .content(objectMapper.writeValueAsString(createRequest)))
                 .andExpect(status().isCreated());
 
-        Cookie accessTokenCookie = new Cookie("access_token", jwtService.generateAccessToken(
+        Cookie userCookie = new Cookie("access_token", jwtService.generateAccessToken(
                 testUser.getEmail(),
                 List.of(new SimpleGrantedAuthority("ROLE_USER"))
         ));
 
-        UUID testUserId = testUser.getId();
-
-        // Attempt to delete a user with an ID that does not match the authenticated user
-        // This should be forbidden for a regular user
-        mockMvc.perform(delete("/api/users/delete/" + UUID.randomUUID().toString()).cookie(accessTokenCookie))
+        // Attempt to delete another user WITH valid CSRF token -> must be 403 due to RBAC, not missing CSRF
+        mockMvc.perform(delete("/api/users/delete/" + createRequest.getUsername()).with(csrf()).cookie(userCookie))
                 .andExpect(status().isForbidden());
     }
 
@@ -310,7 +306,6 @@ class SecurityIntegrationTest {
      * @throws Exception the exception
      */
     @Test
-    @WithMockUser(roles = "ADMIN")
     void shouldAllowAccessToDeleteForAdmin() throws Exception {
         CreateUserRequestDTO createRequest = new CreateUserRequestDTO(
                 "testuserabc", "testuserabc@gmail.com", "Password@123"

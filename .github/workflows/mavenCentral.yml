@@ -5,13 +5,18 @@ on:
   release:
     types: [ published ]
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     services:
       redis:
-        image: redis:7
+        image: redis:7-alpine
         ports:
           - 6379:6379
         options: >-
@@ -21,7 +26,7 @@ jobs:
           --health-retries 5
 
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         ports:
           - 5432:5432
         env:
@@ -34,16 +39,17 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
+
       - name: Create .env file from secrets
         run: |
-          echo MAIL_USERNAME=${{ secrets.MAIL_USERNAME }} >> .env
-          echo MAIL_PASSWORD=${{ secrets.MAIL_PASSWORD }} >> .env
-          echo RICARDO_AUTH_JWT_SECRET=${{ secrets.RICARDO_AUTH_JWT_SECRET }} >> .env
+          echo "MAIL_USERNAME=${MAIL_USERNAME}" >> .env
+          echo "MAIL_PASSWORD=${MAIL_PASSWORD}" >> .env
+        env:
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
 
       - name: Create test database
         run: |
@@ -56,17 +62,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          server-id: central                          # must match <id> in pom.xml
+          server-id: central
           server-username: CENTRAL_USERNAME
           server-password: CENTRAL_TOKEN
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg-passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+          cache: maven
 
-      - name: (Optional) List GPG keys to verify import
+      - name: Ensure Maven wrapper is executable
+        run: chmod +x mvnw || true
+
+      - name: Verify GPG key import
         run: gpg --list-secret-keys --keyid-format LONG
 
       - name: Deploy to Maven Central
-        run: mvn -B clean deploy -Pcentral -Dgpg.passphrase="${{ secrets.GPG_PASSPHRASE }}"
+        run: ./mvnw -B clean deploy -Pcentral --file pom.xml
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}

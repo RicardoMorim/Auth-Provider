@@ -420,6 +420,7 @@ class RoleManagementIntegrationTest {
      *
      * @throws Exception the exception
      */
+    @Test
     void bulkUpdateUserRoles_WithoutAdminRole_ShouldReturnForbidden() throws Exception {
         // Given - Create user with VIP role (not ADMIN)
         User vipUser = new User(

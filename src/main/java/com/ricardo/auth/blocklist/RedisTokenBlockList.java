@@ -7,6 +7,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
@@ -18,18 +19,18 @@ public class RedisTokenBlockList implements TokenBlocklist {
     private static final String REVOKED_PREFIX = "revoked:";
 
     private final RedisTemplate<String, String> redisTemplate;
-    private final long ttlMillis;
+    private final long defaultTtlMillis;
 
     /**
      * Instantiates a new Redis token block list.
      *
      * @param redisTemplate the redis template
-     * @param ttlMillis     the ttl millis
+     * @param ttlMillis     the default ttl millis
      */
     public RedisTokenBlockList(RedisTemplate<String, String> redisTemplate,
                                @Value("${ricardo.auth.jwt.access-token-expiration}") long ttlMillis) {
         this.redisTemplate = redisTemplate;
-        this.ttlMillis = ttlMillis;
+        this.defaultTtlMillis = ttlMillis;
     }
 
     @Override
@@ -40,7 +41,24 @@ public class RedisTokenBlockList implements TokenBlocklist {
         redisTemplate.opsForValue().set(
                 toRedisKey(token),
                 "1",
-                ttlMillis,
+                defaultTtlMillis,
+                TimeUnit.MILLISECONDS
+        );
+    }
+
+    @Override
+    public void revoke(String token, Duration ttl) {
+        if (token == null || token.isEmpty()) {
+            throw new IllegalArgumentException("Token cannot be null or empty");
+        }
+        long ttlMs = (ttl != null) ? ttl.toMillis() : defaultTtlMillis;
+        if (ttlMs <= 0) {
+            throw new IllegalArgumentException("TTL must be positive");
+        }
+        redisTemplate.opsForValue().set(
+                toRedisKey(token),
+                "1",
+                ttlMs,
                 TimeUnit.MILLISECONDS
         );
     }
@@ -50,7 +68,7 @@ public class RedisTokenBlockList implements TokenBlocklist {
         if (token == null || token.isEmpty()) {
             throw new IllegalArgumentException("Token cannot be null or empty");
         }
-        return redisTemplate.hasKey(toRedisKey(token));
+        return Boolean.TRUE.equals(redisTemplate.hasKey(toRedisKey(token)));
     }
 
     private String toRedisKey(String token) {

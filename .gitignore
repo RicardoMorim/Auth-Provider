@@ -38,3 +38,8 @@ build/
 
 pom.xml.asc
 .sonarlint/connectedMode.json
+
+### Python ###
+__pycache__/
+*.pyc
+

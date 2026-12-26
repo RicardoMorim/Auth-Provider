@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Gate 01 (agentic-assurance): SpotBugs reports only FindSecBugs' SECURITY category, so a finding
+     is a security verdict, not style noise. Protected by Gate 00; the XML report itself is the evidence. -->
+<FindBugsFilter>
+    <Match>
+        <Bug category="SECURITY" />
+    </Match>
+</FindBugsFilter>

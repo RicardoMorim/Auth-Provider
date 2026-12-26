@@ -17,9 +17,8 @@ class OpenApiConfigTest {
         assertThat(openAPI).isNotNull();
         assertThat(openAPI.getInfo()).isNotNull();
         assertThat(openAPI.getInfo().getTitle()).isEqualTo("Auth Provider API");
-        assertThat(openAPI.getInfo().getVersion()).isEqualTo("4.0.0");
-        assertThat(openAPI.getServers()).hasSize(1);
-        assertThat(openAPI.getServers().get(0).getUrl()).isEqualTo("http://localhost:8080");
+        assertThat(openAPI.getInfo().getVersion()).isEqualTo("5.1.0");
+        assertThat(openAPI.getServers()).isNullOrEmpty();
     }
 
     @Test

@@ -61,6 +61,25 @@ public interface PasswordResetTokenRepository {
     boolean existsByTokenAndNotUsed(String token);
 
     /**
+     * Atomically marks a valid (unused, non-expired) password reset token as used.
+     *
+     * @param tokenHash the hashed token value
+     * @param now       the current timestamp
+     * @return number of rows updated (1 if consumed, 0 if invalid/expired/already used)
+     */
+    default int consumeTokenIfValid(String tokenHash, Instant now) {
+        Optional<PasswordResetToken> tokenOpt = findByTokenAndNotUsed(tokenHash);
+        if (tokenOpt.isEmpty() || tokenOpt.get().isExpired()) {
+            return 0;
+        }
+        PasswordResetToken token = tokenOpt.get();
+        token.setUsed(true);
+        token.setUsedAt(now);
+        saveToken(token);
+        return 1;
+    }
+
+    /**
      * Mark token as used.
      *
      * @param token  the token

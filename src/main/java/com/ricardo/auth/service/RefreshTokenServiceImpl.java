@@ -12,8 +12,6 @@ import com.ricardo.auth.helper.LogSanitizer;
 import com.ricardo.auth.repository.refreshToken.RefreshTokenRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -22,6 +20,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Implementation of RefreshTokenService for managing refresh tokens.
@@ -60,7 +60,7 @@ public class RefreshTokenServiceImpl<U extends AuthUser<ID, R>, R extends Role, 
     public RefreshToken createRefreshToken(U user) {
         String rawToken = generateSecureToken();
         RefreshToken token = new RefreshToken(
-            hashToken(rawToken),
+                hashToken(rawToken),
                 user.getEmail(),
                 calculateExpiry()
         );
@@ -79,10 +79,53 @@ public class RefreshTokenServiceImpl<U extends AuthUser<ID, R>, R extends Role, 
     }
 
     @Override
-    @Cacheable(value = "userByEmail", key = "#refreshToken.userEmail", condition = "#refreshToken != null")
+    @Transactional(noRollbackFor = SecurityException.class)
+    public RefreshToken rotateRefreshToken(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new ResourceNotFoundException("Token not found");
+        }
+
+        String tokenHash = hashToken(rawRefreshToken);
+        Instant now = Instant.now();
+
+        Optional<RefreshToken> rawOpt = refreshTokenRepository.findByTokenRaw(tokenHash);
+        if (rawOpt.isEmpty()) {
+            throw new ResourceNotFoundException("Token not found");
+        }
+
+        RefreshToken existing = rawOpt.get();
+        if (existing.isRevoked()) {
+            // Replay/reuse of an already-revoked refresh token: revoke entire token family for this user
+            log.warn("Refresh token reuse detected; revoking all refresh tokens for user");
+            refreshTokenRepository.revokeAllUserTokens(existing.getUserEmail());
+            throw new SecurityException("Refresh token reuse detected");
+        }
+
+        if (existing.getExpiryDate().isBefore(now)) {
+            throw new TokenExpiredException("Refresh token has expired");
+        }
+
+        int updated = refreshTokenRepository.revokeTokenIfActive(tokenHash, now);
+        if (updated != 1) {
+            // Concurrent rotation race or already revoked between SELECT and UPDATE
+            log.warn("Concurrent refresh token reuse detected; revoking all refresh tokens for user");
+            refreshTokenRepository.revokeAllUserTokens(existing.getUserEmail());
+            throw new SecurityException("Refresh token reuse detected");
+        }
+
+        U user = getUserFromRefreshToken(existing);
+        if (!user.isEnabled() || !user.isAccountNonLocked()
+                || !user.isAccountNonExpired() || !user.isCredentialsNonExpired()) {
+            refreshTokenRepository.revokeAllUserTokens(existing.getUserEmail());
+            throw new SecurityException("User account is not active");
+        }
+
+        return createRefreshToken(user);
+    }
+
+    @Override
     public U getUserFromRefreshToken(RefreshToken refreshToken) {
         String userEmail = refreshToken.getUserEmail();
-
         return userService.getUserByEmail(userEmail);
     }
 
@@ -95,27 +138,46 @@ public class RefreshTokenServiceImpl<U extends AuthUser<ID, R>, R extends Role, 
     }
 
     @Override
-    @CacheEvict(value = "refreshToken", key = "#tokenValue", condition = "#tokenValue != null")
+    @Transactional
     public void revokeToken(String tokenValue) {
-        RefreshToken token = findByToken(tokenValue);
-        token.setRevoked(true);
+        if (tokenValue == null || tokenValue.isBlank()) {
+            throw new ResourceNotFoundException("Token not found");
+        }
+        String tokenHash = hashToken(tokenValue);
         long startTime = System.currentTimeMillis();
         log.debug("Attempting to revoke refresh token");
-        refreshTokenRepository.saveToken(token);
+        int updated = refreshTokenRepository.revokeTokenIfActive(tokenHash, Instant.now());
+        if (updated == 0) {
+            RefreshToken token = findByToken(tokenValue);
+            token.setRevoked(true);
+            refreshTokenRepository.saveToken(token);
+        }
         log.info("Refresh token revoked successfully in {}ms", System.currentTimeMillis() - startTime);
     }
 
     @Override
-    @CacheEvict(value = "userByEmail", key = "#user.email", condition = "#user != null")
+    @Transactional
     public void revokeAllUserTokens(U user) {
+        if (user == null || user.getEmail() == null) {
+            return;
+        }
+        revokeAllTokensByEmail(user.getEmail());
+    }
+
+    @Override
+    @Transactional
+    public void revokeAllTokensByEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return;
+        }
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
         long startTime = System.currentTimeMillis();
         log.debug("Attempting to revoke all refresh tokens for user");
-        refreshTokenRepository.revokeAllUserTokens(user.getEmail());
+        refreshTokenRepository.revokeAllUserTokens(normalizedEmail);
         log.info("All refresh tokens revoked successfully in {}ms", System.currentTimeMillis() - startTime);
     }
 
     @Override
-    @Cacheable(value = "refreshToken", key = "#tokenValue", condition = "#tokenValue != null")
     public RefreshToken findByToken(String tokenValue) {
         if (tokenValue == null || tokenValue.isBlank()) {
             throw new ResourceNotFoundException("Token not found");
@@ -137,6 +199,7 @@ public class RefreshTokenServiceImpl<U extends AuthUser<ID, R>, R extends Role, 
     }
 
     @Override
+    @Transactional
     public void cleanupExpiredTokens() {
         Instant now = Instant.now();
         long startTime = System.currentTimeMillis();
@@ -198,6 +261,7 @@ public class RefreshTokenServiceImpl<U extends AuthUser<ID, R>, R extends Role, 
     }
 
     @Override
+    @Transactional
     public void deleteAllTokens() {
         log.info("Deleting all refresh tokens");
         long startTime = System.currentTimeMillis();

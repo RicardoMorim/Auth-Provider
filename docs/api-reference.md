@@ -2,30 +2,13 @@
 
 Complete API reference for the Ricardo Auth Spring Boot Starter endpoints.
 
-## ⚠️ What's New in v4.0.0
+## What's New in v5.x
 
-**New Features in v4.0.0:**
-
-- **Password Reset System**: OWASP-compliant password reset with email integration
-- **Role Management API**: Full CRUD API for role management with proper authorization
-- **OpenAPI Integration**: Complete Swagger/OpenAPI documentation at `/swagger-ui.html`
-- **Enhanced Input Sanitization**: Advanced input validation and sanitization
-- **Better Exception Handling**: Improved error responses and exception management
-- **Domain Events**: Comprehensive audit trail with event publishing
-
-**Previous Major Changes:**
-
-- **Cookie Authentication (v2.0.0)**: All authentication uses secure HTTP-only cookies exclusively
-- **Rate Limiting & Token Blocklist (v2.0.0)**: Built-in protection against abuse
-- **UUID Primary Keys (v3.0.0)**: All entities now use UUID instead of Long for IDs
-- **CSRF Protection (v3.0.0)**: Enhanced security with CSRF tokens for state-changing operations
-
-**New API Endpoints in v4.0.0:**
-
-- New password reset endpoints: `/api/auth/reset-request`, `/api/auth/reset/{token}`
-- New role management endpoints: `/api/users/{username}/roles`
-- Enhanced user management with username-based operations
-- Complete OpenAPI documentation with interactive testing
+- **RS256 JWT & JWKS**: Asymmetric RSA JWT signing/verification via `RsaKeyProvider` and public `GET /api/auth/.well-known/jwks.json` endpoint.
+- **Refresh Cookie Path & Logout**: Default refresh cookie path is `/api/auth` so browsers send it on both `/api/auth/refresh` and `/api/auth/logout`.
+- **Login Lockout & Rate Limiting**: Configurable login lockout (`LoginLockoutService`) and rate limiting (`memory` or `redis`).
+- **Hardened OpenAPI Default**: Swagger UI / `/v3/api-docs` public access is gated behind `ricardo.auth.openapi.public-access=true` (default `false`).
+- **Password Reset & Role Management**: `/api/auth/reset-request`, `/api/auth/reset/{token}`, `/api/auth/reset/{token}/validate`, and `/api/users/{username}/roles/**`.
 
 ## Base URL
 
@@ -47,7 +30,7 @@ login, password reset, token validation, create) do not require authentication.
 - **No Authorization Headers (since v2.0.0)**: Authorization header authentication removed for security
 - **HTTPS Required (since v2.0.0)**: Secure cookies require HTTPS in production environments
 - **CSRF Protection (since v3.0.0)**: Enhanced security with CSRF tokens
-- **Interactive Documentation (NEW in v4.0.0)**: Complete OpenAPI documentation available at `/swagger-ui.html`
+- **Interactive Documentation**: OpenAPI documentation at `/swagger-ui.html` (enable public access in dev via `ricardo.auth.openapi.public-access=true`)
 
 ### Frontend Integration Requirements
 
@@ -113,68 +96,72 @@ The following public endpoints do **not** require CSRF tokens:
 
 - `POST /api/auth/login` (public authentication)
 - `POST /api/users/create` (public user registration)
+- `POST /api/auth/reset-request` (public password reset request)
+- `POST /api/auth/reset/{token}` (public password reset completion)
 
 ### Endpoints Requiring CSRF
 
-All other authenticated endpoints require CSRF tokens:
+All state-changing authenticated endpoints require CSRF tokens (`X-XSRF-TOKEN` header matching the `XSRF-TOKEN` cookie):
 
 - `POST /api/auth/refresh`
-- `POST /api/auth/revoke`
-- `POST /api/auth/password-reset/request`
-- `POST /api/auth/password-reset/confirm`
-- `PUT /api/users/update/{id}`
-- `DELETE /api/users/delete/{id}`
-- `POST /api/roles` (ADMIN)
-- `PUT /api/roles/{id}` (ADMIN)
-- `DELETE /api/roles/{id}` (ADMIN)
+- `POST /api/auth/logout`
+- `POST /api/auth/revoke` (ADMIN)
+- `PUT /api/users/update/{username}`
+- `DELETE /api/users/delete/{username}`
+- `POST /api/users/{username}/roles` (ADMIN)
+- `DELETE /api/users/{username}/roles` (ADMIN)
+- `PUT /api/users/{username}/roles/bulk` (ADMIN)
 
 ## Endpoint Overview
 
-### Authentication Endpoints
+### Authentication & Public Discovery Endpoints
 
-| Method | Endpoint            | Description           | Auth Required | CSRF |
-|--------|---------------------|-----------------------|---------------|------|
-| POST   | `/api/auth/login`   | User authentication   | No            | No   |
-| POST   | `/api/auth/refresh` | Refresh access token  | Cookies       | Yes  |
-| POST   | `/api/auth/logout`  | User logout           | Cookies       | Yes  |
-| GET    | `/api/auth/me`      | Get current user info | Cookies       | No   |
-| POST   | `/api/auth/revoke`  | Revoke tokens (ADMIN) | Cookies       | Yes  |
+| Method | Endpoint | Description | Auth Required | CSRF |
+|--------|----------|-------------|---------------|------|
+| GET | `/api/csrf-token` | Fetch CSRF token & set `XSRF-TOKEN` cookie | No | No |
+| GET | `/api/auth/.well-known/jwks.json` | Public RSA JWK Set for RS256 verification | No | No |
+| POST | `/api/auth/login` | User authentication | No | No |
+| POST | `/api/auth/refresh` | Refresh access token | Refresh Cookie | Yes |
+| POST | `/api/auth/logout` | User logout & token revocation | Cookies | Yes |
+| GET | `/api/auth/me` | Get current user info | Access Cookie | No |
+| POST | `/api/auth/revoke` | Revoke access or refresh token (ADMIN) | Access Cookie (ADMIN) | Yes |
 
 ### Password Reset Endpoints
 
-| Method | Endpoint                           | Description             | Auth Required | CSRF |
-|--------|------------------------------------|-------------------------|---------------|------|
-| POST   | `/api/auth/reset-request`          | Request password reset  | No            | No   |
-| POST   | `/api/auth/reset/{token}`          | Complete password reset | No            | No   |
-| GET    | `/api/auth/reset/{token}/validate` | Validate reset token    | No            | No   |
+| Method | Endpoint | Description | Auth Required | CSRF |
+|--------|----------|-------------|---------------|------|
+| POST | `/api/auth/reset-request` | Request password reset | No | No |
+| POST | `/api/auth/reset/{token}` | Complete password reset | No | No |
+| GET | `/api/auth/reset/{token}/validate` | Validate reset token | No | No |
 
 ### User Management Endpoints
 
-| Method | Endpoint                       | Description          | Auth Required | CSRF |
-|--------|--------------------------------|----------------------|---------------|------|
-| POST   | `/api/users/create`            | Create new user      | Admin         | Yes  |
-| GET    | `/api/users/{username}`        | Get user by username | Owner/Admin   | No   |
-| GET    | `/api/users/email/{email}`     | Get user by email    | Admin         | No   |
-| GET    | `/api/users/exists/{email}`    | Check if user exists | Admin         | No   |
-| GET    | `/api/users`                   | Get all users        | Admin         | No   |
-| PUT    | `/api/users/update/{username}` | Update user          | Owner/Admin   | Yes  |
-| DELETE | `/api/users/delete/{username}` | Delete user          | Owner/Admin   | Yes  |
+| Method | Endpoint | Description | Auth Required | CSRF |
+|--------|----------|-------------|---------------|------|
+| POST | `/api/users/create` | Public user registration | No | No |
+| GET | `/api/users` | Paginated list of users | Admin | No |
+| GET | `/api/users/search` | Search users by query | Admin | No |
+| GET | `/api/users/{username}` | Get user by username | Owner/Admin | No |
+| GET | `/api/users/email/{email}` | Get user by email | Admin | No |
+| GET | `/api/users/exists/{email}` | Check if user exists | Admin | No |
+| PUT | `/api/users/update/{username}` | Update user | Owner/Admin | Yes |
+| DELETE | `/api/users/delete/{username}` | Delete user | Owner/Admin | Yes |
 
 ### Role Management Endpoints (ADMIN Only)
 
-| Method | Endpoint                           | Description            | Auth Required | CSRF |
-|--------|------------------------------------|------------------------|---------------|------|
-| GET    | `/api/users/{username}/roles`      | Get user roles         | Admin         | No   |
-| POST   | `/api/users/{username}/roles`      | Add role to user       | Admin         | Yes  |
-| DELETE | `/api/users/{username}/roles`      | Remove role from user  | Admin         | Yes  |
-| PUT    | `/api/users/{username}/roles/bulk` | Bulk update user roles | Admin         | Yes  |
+| Method | Endpoint | Description | Auth Required | CSRF |
+|--------|----------|-------------|---------------|------|
+| GET | `/api/users/{username}/roles` | Get user roles | Admin | No |
+| POST | `/api/users/{username}/roles` | Add role to user | Admin | Yes |
+| DELETE | `/api/users/{username}/roles` | Remove role from user | Admin | Yes |
+| PUT | `/api/users/{username}/roles/bulk` | Bulk update user roles | Admin | Yes |
 
 ### Documentation Endpoints
 
-| Method | Endpoint           | Description                   | Auth Required |
-|--------|--------------------|-------------------------------|---------------|
-| GET    | `/swagger-ui.html` | Interactive API documentation | No            |
-| GET    | `/v3/api-docs`     | OpenAPI specification         | No            |
+| Method | Endpoint | Description | Auth Required |
+|--------|----------|-------------|---------------|
+| GET | `/swagger-ui.html` | Interactive API documentation | Auth required unless `ricardo.auth.openapi.public-access=true` |
+| GET | `/v3/api-docs` | OpenAPI specification | Auth required unless `ricardo.auth.openapi.public-access=true` |
 
 ### Frontend Integration
 
@@ -660,24 +647,13 @@ Content-Type: application/json
 }
 ```
 
-**Error (400 Bad Request - Username exists):**
+**Error (409 Conflict - Duplicate Username or Email):**
 
 ```json
 {
-  "error": "Bad Request",
-  "message": "Username already exists",
-  "timestamp": "2024-01-15T10:30:00Z",
-  "path": "/api/users/create"
-}
-```
-
-**Error (400 Bad Request - Email exists):**
-
-```json
-{
-  "error": "Bad Request",
-  "message": "Email already exists",
-  "timestamp": "2024-01-15T10:30:00Z",
+  "error": "Conflict",
+  "message": "Resource already exists",
+  "timestamp": "2025-01-15T10:30:00Z",
   "path": "/api/users/create"
 }
 ```
@@ -707,9 +683,9 @@ curl -X POST http://localhost:8080/api/users/create \
 - `MyPassword` (no digits, no special chars)
 - `123456` (too common)
 
-### GET /api/users/{id}
+### GET /api/users/{username}
 
-Get user information by ID.
+Get user information by username (requires ADMIN role or ownership).
 
 #### Request
 
@@ -723,7 +699,7 @@ Cookie: access_token=YOUR_ACCESS_TOKEN_HERE;
 
 **Path Parameters:**
 
-- `id` (UUID string): User ID (format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
+- `username` (string): Unique username
 
 #### Response
 
@@ -742,16 +718,16 @@ Cookie: access_token=YOUR_ACCESS_TOKEN_HERE;
 ```json
 {
   "error": "Not Found",
-  "message": "User not found with id: 999",
-  "timestamp": "2024-01-15T10:30:00Z",
-  "path": "/api/users/999"
+  "message": "User not found",
+  "timestamp": "2025-01-15T10:30:00Z",
+  "path": "/api/users/nonexistent"
 }
 ```
 
 #### Example
 
 ```bash
-curl -X GET http://localhost:8080/api/users/550e8400-e29b-41d4-a716-446655440000 \
+curl -X GET http://localhost:8080/api/users/johndoe \
   --cookie "access_token=YOUR_ACCESS_TOKEN_HERE"
 ```
 
@@ -1299,9 +1275,9 @@ You can import the following comprehensive Postman collection to test all API en
 ```json
 {
   "info": {
-    "name": "Ricardo Auth Provider API v4.0.0",
+    "name": "Ricardo Auth Provider API v5.1.0",
     "description": "Complete API collection for Ricardo Auth Spring Boot Starter with cookie authentication",
-    "version": "4.0.0",
+    "version": "5.1.0",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {

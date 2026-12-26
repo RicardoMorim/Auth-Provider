@@ -5,6 +5,26 @@ All notable changes to the Ricardo Auth Spring Boot Starter will be documented i
 The format is based on Keep a Changelog (https://keepachangelog.com/en/1.0.0/),
 and this project adheres to Semantic Versioning (https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-12-26
+
+### Added
+
+- **`PemRsaKeyProvider` & Public-Key-Only Verifier Mode**: Built-in PEM-backed `RsaKeyProvider` auto-configured via `ricardo.auth.jwt.rsa.{public-key-pem,private-key-pem,key-id}` (supports inline PEM strings and `file:` paths, enforces >= 2048-bit RSA keys, and supports public-key-only verification when `private-key-pem` is omitted via `RsaKeyProvider.canSign()`).
+- **Verifier-Only / Resource-Server Mode**: Added `ricardo.auth.security.endpoints-enabled=false` to disable starter HTTP auth/user controllers and the default `SecurityFilterChain` so downstream microservices can verify JWTs with only the public key, alongside `additional-public-endpoints` and `additional-csrf-ignored-endpoints`.
+- **`uid` JWT Claim & Structured Parsing**: Added configurable `uid` claim emission (`ricardo.auth.jwt.include-user-id-claim=true`), `ParsedJwt`, and configurable `iss` / `aud` / `clock-skew-seconds` JWT verification.
+- **Security & Operational Extensions**: Added `FetchMetadataFilter` (Sec-Fetch-Site resource isolation), `LoginLockoutService` / `InMemoryLoginLockoutService`, `PasswordResetCleanupService`, body-based password-reset validation/completion DTOs, `fail-closed` rate-limiter mode, opt-in Redis caching (`ricardo.auth.cache.enabled`), and configurable `IpResolver` trusted-proxy handling.
+
+### Changed
+
+- **Spring Boot 4 Compatibility**: Removed legacy `META-INF/spring.factories` in favor of modern Spring Boot auto-configuration imports and updated auto-configuration, repository/JPA optionality, and security wiring for Spring Boot 3.5+ and Spring Boot 4 consumers.
+- **Documentation & CI Hardening**: Refreshed README, Getting Started, API Reference, Security Guide, and Properties Reference for v5.1.0; hardened GitHub Actions workflows and pinned local Docker service images (`postgres:17-alpine`, `redis:7-alpine`).
+
+### Security
+
+- Hardened defensive HTTP security headers, CSRF cookie round-trip handling, cookie domain validation, and strict CORS origin checks.
+- Strengthened refresh-token and password-reset token hashing, rotation/reuse protection, bounded in-memory rate-limiter/blocklist tracking, and error/log sanitization.
+- Added comprehensive security regression test suites (`AccessControlTest`, `CsrfCookieRoundTripIntegrationTest`, `DefensiveWebSecurityIntegrationTest`, `JwtAndKeySecurityTest`, `SecurityHeadersTest`).
+
 ## [5.0.0] - 2026-03-11
 
 ### Breaking Changes

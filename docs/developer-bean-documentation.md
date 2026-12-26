@@ -432,28 +432,28 @@ ricardo:
 
 ### SecurityConfig Beans
 
-**Auto-Created Beans**:
+**Auto-Created Security & Supporting Beans (all `@ConditionalOnMissingBean`):**
 
-- `PasswordEncoder` - BCrypt password encoder
-- `AuthenticationManager` - Spring Security authentication manager
-- `AuthenticationEntryPoint` - Custom 401 response handler
-- `CorsConfigurationSource` - CORS configuration for cross-origin requests
-- `SecurityFilterChain` - Complete security configuration
+- `RsaKeyProvider` — `PemRsaKeyProvider` when `ricardo.auth.jwt.rsa.{public-key-pem,private-key-pem}` is configured (supports public-key-only verifier mode), else ephemeral `InMemoryRsaKeyProvider`
+- `LoginLockoutService` — `InMemoryLoginLockoutService` (bounded in-memory lockout tracking)
+- `CsrfTokenRepository` — `CookieCsrfTokenRepository` aligned with `ricardo.auth.cookies`
+- `PasswordEncoder` — BCrypt password encoder
+- `AuthenticationManager` — Spring Security authentication manager
+- `AuthenticationEntryPoint` — Custom 401 JSON response handler
+- `CorsConfigurationSource` — CORS configuration from `ricardo.auth.cors.*` (fails fast on wildcard + credentials unless opted in)
+- `SecurityFilterChain` — Complete security filter chain (with `RateLimiterFilter` ordered before `JwtAuthFilter`, and `JwtAuthFilter` servlet auto-registration disabled via `FilterRegistrationBean`)
+- `RedisCacheManager` — Opt-in (`ricardo.auth.cache.enabled=true`) with safe JSON serialization (no unsafe default typing)
 
-**Dependencies**: Spring Security framework
-
-**Configurable Properties**:
+**Configurable Properties:**
 
 ```yaml
 ricardo:
   auth:
-    redirect-https: true        # Force HTTPS redirect
-
-# CORS can be customized via Spring Boot properties
-spring:
-  web:
+    redirect-https: true
     cors:
-      allowed-origin-patterns: "https://app.example.com,https://admin.example.com"
+      allowed-origins:
+        - "https://app.example.com"
+        - "https://admin.example.com"
       allow-credentials: true
 ```
 
@@ -548,7 +548,7 @@ ricardo:
         secure: true
         http-only: true
         same-site: Strict
-        path: /api/auth/refresh
+        path: /api/auth
     
     repository:
       type: JPA                                     # JPA or POSTGRESQL
@@ -624,7 +624,7 @@ public class CustomAuthConfig {
 
 ## 📖 Related Documentation
 
-- [Configuration Guide](configuration/index.md)
+- [Properties Quick Reference](properties-quick-reference.md)
 - [Security Guide](security-guide.md)
 - [API Documentation](swagger-api-documentation.md)
 - [Cookie Authentication Guide](cookie-authentication-guide.md)

@@ -1,0 +1,48 @@
+# Code quality gate (agentic-assurance, Gate 01): Kotlin, with or without Spring Boot, Android included.
+# Protected by Gate 00. Built on detekt's defaults with naming, comments and the noisiest style rules off: what remains is
+# likely bugs, dead code, swallowed errors and complexity budgets. The harness runs detekt itself on every
+# main source file; @Suppress of a detekt rule fails the gate; a false positive is fixed here in a reviewed PR.
+config:
+  validation: true
+build:
+  maxIssues: 0
+comments:
+  active: false
+naming:
+  active: false
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: false
+  WildcardImport:
+    active: false
+  ReturnCount:
+    active: false
+  ForbiddenComment:
+    active: false
+  NewLineAtEndOfFile:
+    active: false
+  UnusedImports:
+    active: true
+  UnusedPrivateMember:
+    active: true
+  UnusedPrivateProperty:
+    active: true
+  UnusedParameter:
+    active: true
+complexity:
+  CyclomaticComplexMethod:
+    threshold: 15
+  LongParameterList:
+    functionThreshold: 8
+    constructorThreshold: 10
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    threshold: 80
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  SwallowedException:
+    active: true

@@ -11,6 +11,7 @@ import com.ricardo.auth.domain.user.AuthUser;
 import com.ricardo.auth.dto.UserRolesResponse;
 import com.ricardo.auth.helper.CacheHelper;
 import com.ricardo.auth.helper.IdConverter;
+import com.ricardo.auth.helper.LogSanitizer;
 import com.ricardo.auth.helper.RoleMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -70,43 +72,46 @@ public class RoleServiceImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
     @Transactional
     @PreAuthorize("hasRole('ADMIN')")
     public void addRoleToUser(ID userId, String roleName, String reason) {
-        validateRoleOperation(userId, roleName);
-
-        log.info("Adding role to user");
+        validateBasicInputs(userId, roleName);
 
         U user = userService.getUserById(userId);
+        enforceSelfModificationPolicy(user);
 
         try {
-            R role = roleMapper.mapRole(roleName.trim().toUpperCase());
+            R role = roleMapper.mapRole(roleName.trim().toUpperCase(Locale.ROOT));
 
             if (role == null) {
                 log.warn("Invalid role name provided");
-                throw new IllegalArgumentException("Invalid role: " + roleName);
+                throw new IllegalArgumentException("Invalid role: " + LogSanitizer.sanitize(roleName));
             }
 
             if (user.getRoles().contains(role)) {
-                log.warn("User already has role");
+                log.warn("User {} already has role {}", LogSanitizer.sanitize(user.getUsername()), role);
                 return;
             }
 
             user.addRole(role);
             userService.updateUser(userId, user);
 
-                log.info("Role added to user successfully");
-
             this.cacheHelper.evictUserCache(user);
+
+            log.info("Role '{}' added to user '{}' by actor '{}' (reason: {})",
+                    role,
+                    LogSanitizer.sanitize(user.getUsername()),
+                    LogSanitizer.sanitize(getCurrentActor()),
+                    LogSanitizer.sanitize(reason));
 
             if (authProperties.getRoleManagement().isEnableRoleEvents()) {
                 eventPublisher.publishEvent(new UserRoleAddedEvent(
-                        user.getUsername(),
-                        user.getEmail(),
+                        LogSanitizer.sanitize(user.getUsername()),
+                        LogSanitizer.sanitize(user.getEmail()),
                         role
                 ));
             }
 
         } catch (RoleMapper.RoleMappingException e) {
-            log.error("Invalid role name provided");
-            throw new IllegalArgumentException("Invalid role: " + roleName, e);
+            log.warn("Invalid role name provided: {}", LogSanitizer.sanitize(roleName), e);
+            throw new IllegalArgumentException("Invalid role: " + LogSanitizer.sanitize(roleName), e);
         }
     }
 
@@ -114,95 +119,100 @@ public class RoleServiceImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
     @Transactional
     @PreAuthorize("hasRole('ADMIN')")
     public void removeRoleFromUser(ID userId, String roleName, String reason) {
-        validateRoleOperation(userId, roleName);
+        validateBasicInputs(userId, roleName);
 
         U user = userService.getUserById(userId);
+        enforceSelfModificationPolicy(user);
 
         try {
-            R role = roleMapper.mapRole(roleName.trim().toUpperCase());
+            R role = roleMapper.mapRole(roleName.trim().toUpperCase(Locale.ROOT));
+
+            if (role == null) {
+                throw new IllegalArgumentException("Invalid role: " + LogSanitizer.sanitize(roleName));
+            }
 
             if (!user.getRoles().contains(role)) {
-                log.warn("User does not have requested role");
+                log.warn("User {} does not have requested role {}", LogSanitizer.sanitize(user.getUsername()), role);
                 return;
             }
 
-            R adminRole = roleMapper.mapRole("ADMIN");
-            if (role.equals(adminRole) && isLastAdminRole(user, role)) {
+            if (isLastAdminRole(user, role)) {
                 throw new SecurityException("Cannot remove the last admin role");
             }
 
             user.removeRole(role);
             userService.updateUser(userId, user);
 
-                log.info("Role removed from user successfully");
-
             this.cacheHelper.evictUserCache(user);
+
+            log.info("Role '{}' removed from user '{}' by actor '{}' (reason: {})",
+                    role,
+                    LogSanitizer.sanitize(user.getUsername()),
+                    LogSanitizer.sanitize(getCurrentActor()),
+                    LogSanitizer.sanitize(reason));
 
             if (authProperties.getRoleManagement().isEnableRoleEvents()) {
                 eventPublisher.publishEvent(new UserRoleRemovedEvent(
-                        user.getUsername(),
-                        user.getEmail(),
+                        LogSanitizer.sanitize(user.getUsername()),
+                        LogSanitizer.sanitize(user.getEmail()),
                         role
                 ));
             }
 
         } catch (RoleMapper.RoleMappingException e) {
-            log.error("Invalid role name provided");
-            throw new IllegalArgumentException("Invalid role: " + roleName, e);
+            log.warn("Invalid role name provided: {}", LogSanitizer.sanitize(roleName), e);
+            throw new IllegalArgumentException("Invalid role: " + LogSanitizer.sanitize(roleName), e);
         }
     }
 
     @Override
-    @Cacheable(value = "userHasRoleCache", key = "#userId + '::' + #roleName")
+    @Cacheable(value = "userHasRoleCache", key = "#userId + '::' + (#roleName != null ? #roleName.trim().toUpperCase() : '')", condition = "#userId != null && #roleName != null")
     public boolean userHasRole(ID userId, String roleName) {
+        if (userId == null) {
+            throw new IllegalArgumentException("User ID cannot be null");
+        }
+        if (roleName == null || roleName.trim().isEmpty()) {
+            throw new IllegalArgumentException("Role name cannot be null or empty");
+        }
         try {
             U user = userService.getUserById(userId);
-            R role = roleMapper.mapRole(roleName.trim().toUpperCase());
+            R role = roleMapper.mapRole(roleName.trim().toUpperCase(Locale.ROOT));
             return user.getRoles().contains(role);
         } catch (RoleMapper.RoleMappingException e) {
-            log.error("Invalid role name provided");
-            throw new IllegalArgumentException("Invalid role: " + roleName, e);
+            log.warn("Invalid role name provided: {}", LogSanitizer.sanitize(roleName), e);
+            throw new IllegalArgumentException("Invalid role: " + LogSanitizer.sanitize(roleName), e);
         } catch (RuntimeException e) {
-            log.error("Error checking user role");
+            log.error("Error checking user role", e);
             throw e;
         }
     }
 
     @Override
-    @Cacheable(value = "getUserRolesCache", key = "#userId", condition = "#userId != null")
+    @Cacheable(value = "userRoleSetCache", key = "#userId", condition = "#userId != null")
     public Set<R> getSetUserRoles(ID userId) {
         U user = userService.getUserById(userId);
-
         return user.getRoles();
     }
 
     @Override
     @PreAuthorize("hasRole('ADMIN')")
-    @Cacheable(value = "getUserRolesCache", key = "#userId", condition = "#userId != null")
+    @Cacheable(value = "userRolesResponseCache", key = "#userId", condition = "#userId != null")
     public UserRolesResponse getUserRoles(ID userId) {
         if (userId == null) {
             throw new IllegalArgumentException("User ID cannot be null");
         }
 
-        try {
-            U user = userService.getUserById(userId);
+        U user = userService.getUserById(userId);
 
-            // Convert roles to string list
-            List<String> roleNames = new ArrayList<>();
+        List<String> roleNames = new ArrayList<>();
+        user.getRoles().forEach(role -> roleNames.add(role.toString()));
 
-            user.getRoles().forEach(role -> roleNames.add(role.toString()));
-
-
-            return new UserRolesResponse(
-                    idConverter.toString(userId),
-                    user.getUsername(),
-                    user.getEmail(),
-                    roleNames
-            );
-
-        } catch (Exception e) {
-            throw e;
-        }
+        return new UserRolesResponse(
+                idConverter.toString(userId),
+                user.getUsername(),
+                user.getEmail(),
+                roleNames
+        );
     }
 
     @Override
@@ -219,7 +229,7 @@ public class RoleServiceImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
             throw new IllegalArgumentException("At least one role operation must be specified");
         }
 
-        log.info("Starting bulk role update");
+        log.info("Starting bulk role update by actor '{}'", LogSanitizer.sanitize(getCurrentActor()));
 
         if (rolesToAdd != null) {
             for (String roleName : rolesToAdd) {
@@ -235,10 +245,10 @@ public class RoleServiceImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
 
         cacheHelper.evictUserCache(userService.getUserById(userId));
 
-        log.info("Bulk role update completed");
+        log.info("Bulk role update completed by actor '{}'", LogSanitizer.sanitize(getCurrentActor()));
     }
 
-    private void validateRoleOperation(ID userId, String roleName) {
+    private void validateBasicInputs(ID userId, String roleName) {
         if (userId == null) {
             throw new IllegalArgumentException("User ID cannot be null");
         }
@@ -246,38 +256,63 @@ public class RoleServiceImpl<U extends AuthUser<ID, R>, R extends Role, ID> impl
         if (roleName == null || roleName.trim().isEmpty()) {
             throw new IllegalArgumentException("Role name cannot be null or empty");
         }
+    }
 
-        // Additional validation: prevent self-modification if not allowed
-        if (!authProperties.getRoleManagement().isAllowSelfRoleModification()) {
-            String currentUserId = getCurrentUserId();
-            if (currentUserId != null && currentUserId.equals(idConverter.toString(userId))) {
-                throw new SecurityException("Self role modification is not allowed");
+    /**
+     * Enforces self-role-modification policy using the authenticated caller's email/username or AuthUser ID.
+     * Fails closed when an authenticated caller's identity cannot be resolved.
+     */
+    private void enforceSelfModificationPolicy(U targetUser) {
+        if (authProperties.getRoleManagement().isAllowSelfRoleModification()) {
+            return;
+        }
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal())) {
+            return;
+        }
+
+        Object principal = auth.getPrincipal();
+        boolean isSelf;
+        if (principal instanceof AuthUser<?, ?> currentUser && currentUser.getId() != null && targetUser.getId() != null) {
+            isSelf = currentUser.getId().toString().equals(idConverter.toString(targetUser.getId()));
+        } else {
+            String authName = auth.getName();
+            if (authName == null || authName.isBlank()) {
+                throw new SecurityException("Cannot verify caller identity for role modification");
             }
+            String normalizedAuthName = authName.trim();
+            boolean emailMatch = targetUser.getEmail() != null
+                    && targetUser.getEmail().equalsIgnoreCase(normalizedAuthName);
+            boolean usernameMatch = targetUser.getUsername() != null
+                    && targetUser.getUsername().equalsIgnoreCase(normalizedAuthName);
+            isSelf = emailMatch || usernameMatch;
+        }
+
+        if (isSelf) {
+            throw new SecurityException("Self role modification is not allowed");
         }
     }
 
     private boolean isLastAdminRole(U user, R roleToRemove) {
+        R adminRole;
         try {
-            R adminRole = roleMapper.mapRole("ADMIN");
-            return roleToRemove.equals(adminRole) &&
-                    user.getRoles().contains(adminRole) &&
-                    userService.countAdmins() <= 1;
-        } catch (Exception e) {
-            log.warn("Could not check for admin role");
+            adminRole = roleMapper.mapRole("ADMIN");
+        } catch (RoleMapper.RoleMappingException e) {
+            // Custom role system does not define an ADMIN role
             return false;
         }
-    }
 
-    private String getCurrentUsername() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null ? auth.getName() : "system";
-    }
-
-    private String getCurrentUserId() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof AuthUser<?, ?> user) {
-            return user.getId().toString();
+        if (adminRole == null || !roleToRemove.equals(adminRole) || !user.getRoles().contains(adminRole)) {
+            return false;
         }
-        return null;
+
+        // Fail closed if admin count cannot be verified
+        return userService.countAdmins() <= 1;
+    }
+
+    private String getCurrentActor() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return (auth != null && auth.getName() != null) ? auth.getName() : "system";
     }
 }
