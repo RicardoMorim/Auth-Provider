@@ -39,6 +39,8 @@ ricardo:
       prevent-common-passwords: true
       max-length: 60 # 60 characters for the test environment use a reasonable limit in production
     redirect-https: false
+    rate-limiter:
+      max-requests: 10000
     cookies:
       access:
         http-only: false

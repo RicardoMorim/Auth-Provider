@@ -83,7 +83,7 @@ jobs:
       - name: Build, test, coverage and SonarQube analysis
         if: ${{ env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' && env.SONAR_ORGANIZATION != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
         run: |
-          ./mvnw -B verify -P coverage sonar:sonar --file pom.xml \
+          ./mvnw -B verify -P coverage org.sonarsource.scanner.maven:sonar-maven-plugin:sonar --file pom.xml \
             -Dsonar.organization="${SONAR_ORGANIZATION}" \
             -Dsonar.projectKey=RicardoMorim_Auth-Provider \
             -Dsonar.host.url="${SONAR_HOST_URL}" \
